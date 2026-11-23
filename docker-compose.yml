@@ -1,0 +1,29 @@
+services:
+  # 开源高星全网热榜聚合 API：https://github.com/imsyy/DailyHotApi
+  dailyhot-api:
+    image: imsyy/dailyhot-api:latest
+    container_name: meme-kb-dailyhot
+    restart: unless-stopped
+    environment:
+      - PORT=6688
+      - TZ=Asia/Shanghai
+
+  # AI 漫剧热梗知识库主服务
+  meme-kb:
+    build: .
+    container_name: meme-kb
+    restart: unless-stopped
+    depends_on:
+      - dailyhot-api
+    ports:
+      # 默认仅绑定 127.0.0.1（推荐配合 Cloudflare Tunnel / Nginx 使用，避免裸奔公网）
+      # 如需直接通过服务器公网 IP 访问，请在 .env 中设置 BIND_HOST=0.0.0.0
+      - "${BIND_HOST:-127.0.0.1}:${PORT:-8080}:8080"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - DB_PATH=/app/data/meme_kb.db
+      - DAILYHOT_API_URL=${DAILYHOT_API_URL:-http://dailyhot-api:6688}

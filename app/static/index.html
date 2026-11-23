@@ -1,0 +1,1067 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 漫剧热梗知识库 · Meme KB</title>
+  <style>
+    :root {
+      /* 碧蓝档案 Blue Archive 配色体系 */
+      --ba-blue: #128AFA;        /* 主蓝 · 关键按钮 */
+      --ba-blue-hover: #0E78DF;
+      --ba-bright: #4FB3FF;      /* 亮蓝 · 图标强调 */
+      --ba-sky: #9FD8FF;         /* 天空蓝 · 边框带 */
+      --ba-bg: #EAF6FF;          /* 雾白蓝 · 背景 */
+      --ba-white: #FFFFFF;       /* 纯白 · 面板 */
+      --ba-navy: #2B3B5E;        /* 藏青 · 文字 */
+      --ba-muted: #687B9C;       /* 柔和藏青次级文字 */
+      --muted: #687B9C;
+      --ba-pink: #FF8FAB;        /* 桃桃粉 · MomoTalk 点缀 */
+      --ba-pink-soft: #FFF0F4;
+      --ba-yellow: #FFC93F;      /* 活力黄 · 警示点缀 */
+      --ba-yellow-soft: #FFF9E6;
+      --ba-blue-soft: #F2F9FF;
+      --radius: 16px;
+      --shadow-sm: 0 4px 14px rgba(18, 138, 250, 0.06);
+      --shadow-md: 0 8px 24px rgba(18, 138, 250, 0.11);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background-color: var(--ba-bg);
+      /* 切面玻璃般清透的天空底纹 */
+      background-image:
+        linear-gradient(125deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0) 42%),
+        linear-gradient(305deg, rgba(159, 216, 255, 0.28) 0%, rgba(234, 246, 255, 0) 48%);
+      background-attachment: fixed;
+      color: var(--ba-navy);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    .container { max-width: 1260px; margin: 0 auto; padding: 24px 24px 68px; }
+
+    /* 顶部碧蓝主视觉横幅 */
+    header {
+      background: linear-gradient(135deg, #128AFA 0%, #2B9BFF 65%, #4FB3FF 100%);
+      color: var(--ba-white);
+      border-radius: 20px;
+      padding: 22px 26px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+      box-shadow: 0 10px 28px rgba(18, 138, 250, 0.22);
+      position: relative;
+      overflow: hidden;
+    }
+    header::after {
+      content: "";
+      position: absolute;
+      top: -40%; right: -6%;
+      width: 320px; height: 260px;
+      background: rgba(255, 255, 255, 0.14);
+      transform: rotate(-18deg);
+      border-radius: 36px;
+      pointer-events: none;
+    }
+    .brand { position: relative; z-index: 1; }
+    .brand h1 { font-size: 23px; font-weight: 800; letter-spacing: 0.3px; display: flex; align-items: center; gap: 10px; color: #fff; }
+    .brand p { font-size: 13px; color: rgba(255, 255, 255, 0.9); margin-top: 4px; }
+    .header-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; position: relative; z-index: 1; }
+
+    /* 按钮：白底天空蓝描边为主，仅关键操作用主蓝/点缀色 */
+    button, .btn {
+      background: var(--ba-white); color: var(--ba-navy); border: 1.5px solid var(--ba-sky);
+      padding: 8px 15px; border-radius: 11px; font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: all 0.16s ease; display: inline-flex; align-items: center; gap: 6px;
+    }
+    button:hover { border-color: var(--ba-blue); color: var(--ba-blue); background: var(--ba-blue-soft); transform: translateY(-1px); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+
+    .btn-primary {
+      background: var(--ba-blue); border-color: var(--ba-blue); color: var(--ba-white);
+      box-shadow: 0 4px 12px rgba(18, 138, 250, 0.22);
+    }
+    .btn-primary:hover { background: var(--ba-blue-hover); border-color: var(--ba-blue-hover); color: #fff; }
+
+    /* Header 内按钮微调：清透白底 + 关键按钮高辨识 */
+    header button {
+      background: rgba(255, 255, 255, 0.94); border-color: rgba(255, 255, 255, 0.95); color: var(--ba-navy);
+      box-shadow: 0 3px 10px rgba(13, 86, 166, 0.12);
+    }
+    header button:hover { background: #fff; color: var(--ba-blue); border-color: #fff; }
+    header .btn-primary {
+      background: var(--ba-white); color: var(--ba-blue); border-color: #fff;
+      font-weight: 700;
+    }
+    header .btn-primary:hover { background: #F4FAFF; color: var(--ba-blue-hover); }
+
+    /* 桃桃粉点缀按钮：仅用于抓热榜/一键全量 */
+    .btn-hot {
+      background: var(--ba-pink); border-color: var(--ba-pink); color: #fff;
+      box-shadow: 0 4px 12px rgba(255, 143, 171, 0.34);
+    }
+    .btn-hot:hover { background: #F57898; border-color: #F57898; color: #fff; }
+    header .btn-hot {
+      background: var(--ba-pink); border-color: rgba(255, 255, 255, 0.7); color: #fff;
+    }
+    header .btn-hot:hover { background: #F57898; color: #fff; border-color: #fff; }
+
+    .btn-danger { color: #D95375; border-color: #FFD1DC; background: var(--ba-pink-soft); }
+    .btn-danger:hover { background: #FFE0E9; border-color: var(--ba-pink); color: #C23B5D; }
+    .btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 8px; border-width: 1px; }
+
+    /* 统计卡片：纯白面板 + 天空蓝描边 + 留白 */
+    .stats-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+      gap: 14px; margin-bottom: 20px;
+    }
+    .stat-card {
+      background: var(--ba-white); border: 1.5px solid var(--ba-sky); border-radius: var(--radius);
+      padding: 16px 18px; box-shadow: var(--shadow-sm);
+    }
+    .stat-label { font-size: 12px; color: var(--ba-muted); font-weight: 600; }
+    .stat-val { font-size: 26px; font-weight: 800; margin-top: 4px; color: var(--ba-navy); }
+    .stat-sub { font-size: 11px; color: var(--ba-muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* 筛选面板 */
+    .filters {
+      background: var(--ba-white); border: 1.5px solid var(--ba-sky); border-radius: var(--radius);
+      padding: 16px 18px; margin-bottom: 22px; display: flex; flex-direction: column; gap: 14px;
+      box-shadow: var(--shadow-sm);
+    }
+    .filter-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+      background: var(--ba-blue-soft); color: var(--ba-navy); border: 1.5px solid var(--ba-sky);
+      border-radius: 10px; padding: 9px 13px; font-size: 13px; outline: none; font-family: inherit;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    input::placeholder, textarea::placeholder { color: #8BA0BE; }
+    input:focus, select:focus, textarea:focus { border-color: var(--ba-blue); background: var(--ba-white); box-shadow: 0 0 0 3px rgba(79, 179, 255, 0.18); }
+    .search-input { flex: 1; min-width: 220px; }
+
+    .tag-bar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+    .tag-pill {
+      padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer;
+      background: var(--ba-blue-soft); color: var(--ba-muted); border: 1px solid #D3ECFF;
+      transition: all 0.15s;
+    }
+    .tag-pill:hover { color: var(--ba-blue); border-color: var(--ba-bright); background: #E4F3FF; }
+    .tag-pill.active {
+      background: var(--ba-blue); color: var(--ba-white); border-color: var(--ba-blue);
+      box-shadow: 0 3px 10px rgba(18, 138, 250, 0.22);
+    }
+
+    /* 热梗卡片网格 */
+    .cards-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--ba-white); border: 1.5px solid var(--ba-sky); border-radius: var(--radius);
+      padding: 18px; display: flex; flex-direction: column; gap: 11px;
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+    .card:hover { border-color: var(--ba-bright); box-shadow: var(--shadow-md); transform: translateY(-2px); }
+    /* 置顶卡片：活力黄极轻点缀 */
+    .card.pinned {
+      border-color: var(--ba-yellow);
+      box-shadow: 0 5px 18px rgba(255, 201, 63, 0.18);
+    }
+    .card.blocked { opacity: 0.62; border-style: dashed; background: #F8FBFF; }
+
+    .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .card-title { font-size: 17px; font-weight: 800; color: var(--ba-navy); word-break: break-word; }
+    .badges { display: flex; gap: 6px; flex-shrink: 0; align-items: center; flex-wrap: wrap; }
+    .badge {
+      font-size: 11px; padding: 3px 9px; border-radius: 999px; font-weight: 700;
+    }
+    .badge-trending { background: var(--ba-pink-soft); color: #D94F73; border: 1px solid #FFCBD8; }
+    .badge-classic { background: #EBF6FF; color: var(--ba-blue); border: 1px solid #BCE2FF; }
+    .badge-heat { background: #F1F8FF; color: #2D7FD3; border: 1px solid #D1EAFF; }
+    .badge-pin { background: var(--ba-yellow-soft); color: #A67300; border: 1px solid #FFE28A; }
+
+    .card-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .mini-tag {
+      font-size: 11px; padding: 2px 9px; border-radius: 7px; font-weight: 600;
+      background: var(--ba-blue-soft); color: var(--ba-navy); border: 1px solid #D3ECFF;
+    }
+    .mini-tag.genre {
+      color: #1477D2; border-color: #B9E1FF; background: #E8F5FF;
+    }
+
+    .card-meaning { font-size: 13px; color: var(--ba-muted); }
+
+    /* MomoTalk 风格漫剧示范台词气泡 */
+    .card-dialogue {
+      background: var(--ba-blue-soft);
+      border: 1px solid #D6EDFF;
+      border-left: 4px solid var(--ba-bright);
+      padding: 10px 13px; border-radius: 6px 12px 12px 6px;
+      font-size: 13px; color: var(--ba-navy);
+    }
+    .card-dialogue span {
+      font-size: 11px; color: var(--ba-blue); font-weight: 700;
+      display: inline-flex; align-items: center; gap: 5px; margin-bottom: 3px;
+    }
+    .card-dialogue span::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--ba-pink); display: inline-block;
+    }
+
+    .card-foot {
+      margin-top: auto; padding-top: 10px; border-top: 1px solid #E3F2FF;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    .card-meta { font-size: 11px; color: #7C90B0; }
+    .card-ops { display: flex; gap: 5px; flex-wrap: wrap; }
+
+    .empty-state {
+      text-align: center; padding: 64px 20px; color: var(--ba-muted);
+      background: var(--ba-white); border: 1.5px dashed var(--ba-sky); border-radius: var(--radius);
+    }
+
+    /* Modals：纯白大留白 + 天空蓝描边 */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(43, 59, 94, 0.38);
+      backdrop-filter: blur(4px);
+      display: none; align-items: center; justify-content: center; padding: 16px; z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--ba-white); border: 2px solid var(--ba-sky); border-radius: 20px;
+      width: 100%; max-width: 620px; max-height: 90vh; overflow-y: auto; padding: 24px;
+      box-shadow: 0 20px 50px rgba(18, 138, 250, 0.18);
+    }
+    .modal h2 {
+      font-size: 18px; font-weight: 800; color: var(--ba-navy);
+      margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1.5px solid #E6F4FF;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .form-group { margin-bottom: 14px; }
+    .form-group label { display: block; font-size: 12px; font-weight: 600; color: var(--ba-muted); margin-bottom: 6px; }
+    .form-group input[type="text"], .form-group input[type="password"], .form-group input[type="number"], .form-group select, .form-group textarea {
+      width: 100%;
+    }
+    .checkbox-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+    .checkbox-chip {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600;
+      color: var(--ba-navy); background: var(--ba-blue-soft); border: 1px solid var(--ba-sky);
+      padding: 4px 11px; border-radius: 999px; cursor: pointer;
+    }
+    .checkbox-chip input { accent-color: var(--ba-blue); }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding-top: 12px; border-top: 1px solid #E6F4FF; }
+
+    .log-item {
+      background: var(--ba-blue-soft); border: 1px solid #CFE9FF; border-radius: 12px;
+      padding: 11px 14px; margin-bottom: 8px; font-size: 12px; color: var(--ba-navy);
+    }
+    .log-head { display: flex; justify-content: space-between; margin-bottom: 4px; }
+    .log-ok { color: var(--ba-blue); font-weight: 700; }
+    .log-fail { color: #D94F73; font-weight: 700; }
+
+    .toast {
+      position: fixed; bottom: 24px; right: 24px; background: var(--ba-white); color: var(--ba-navy);
+      border: 1.5px solid var(--ba-blue); padding: 11px 18px; border-radius: 12px;
+      font-size: 13px; font-weight: 600; z-index: 200; opacity: 0; transform: translateY(10px);
+      transition: all 0.2s; pointer-events: none; max-width: 400px;
+      box-shadow: 0 10px 28px rgba(18, 138, 250, 0.2);
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 640px) {
+      .cards-grid { grid-template-columns: 1fr; }
+      .container { padding: 14px; }
+      header { padding: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>🎭 AI 漫剧热梗知识库</h1>
+        <p id="subtitle">经典梗底库 + 每日全网热榜 DeepSeek 自动炼梗 · 专为漫剧台词设计</p>
+      </div>
+      <div class="header-actions">
+        <button class="btn-primary" onclick="openEditModal()">＋ 新增热梗</button>
+        <button class="btn-hot" id="scrapeBtn" onclick="triggerScrape()">🔥 立即抓热榜炼梗</button>
+        <button onclick="openExportModal()">📋 导出剧本 Prompt</button>
+        <button onclick="openLogsModal()">📜 日志 / 导入底库</button>
+        <button onclick="openSettingsModal()">⚙️ 设置</button>
+        <button id="logoutBtn" style="display:none" onclick="logout()">退出登录</button>
+      </div>
+    </header>
+
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">可用热梗总数</div>
+        <div class="stat-val" id="statTotal">-</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">⭐ 经典底库</div>
+        <div class="stat-val" id="statClassic">-</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">🔥 热榜新梗</div>
+        <div class="stat-val" id="statTrending">-</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">📌 置顶神梗</div>
+        <div class="stat-val" id="statPinned">-</div>
+      </div>
+      <div class="stat-card" style="cursor:pointer" title="点击在线配置 DeepSeek Key" onclick="openSettingsModal()">
+        <div class="stat-label">🤖 DeepSeek 状态（点击配置）</div>
+        <div class="stat-val" style="font-size:16px;margin-top:8px" id="statLlm">-</div>
+        <div class="stat-sub" id="statCron"></div>
+      </div>
+    </section>
+
+    <section class="filters">
+      <div class="filter-row">
+        <input type="text" id="searchInput" class="search-input" placeholder="🔍 搜索梗词、含义、漫剧示范台词..." oninput="debouncedLoad()" />
+        <select id="genreSelect" onchange="loadMemes()">
+          <option value="">全部漫剧题材</option>
+        </select>
+        <select id="sourceSelect" onchange="loadMemes()">
+          <option value="">全部来源</option>
+          <option value="trending">🔥 仅看热榜新梗</option>
+          <option value="classic">⭐ 仅看经典底库</option>
+          <option value="pinned">📌 仅看置顶神梗</option>
+          <option value="blocked">🚫 查看已屏蔽</option>
+        </select>
+        <button onclick="resetFilters()">重置</button>
+      </div>
+      <div class="tag-bar" id="sceneTagBar">
+        <span style="font-size:12px;color:var(--muted);margin-right:4px;">情绪场景：</span>
+      </div>
+    </section>
+
+    <main id="cardsContainer" class="cards-grid"></main>
+    <div id="pagerBar" style="display:none;margin-top:20px;text-align:center">
+      <div id="pagerInfo" style="font-size:12px;color:var(--muted);margin-bottom:10px"></div>
+      <button id="loadMoreBtn" class="btn-primary" onclick="loadMoreMemes()">加载更多热梗</button>
+    </div>
+  </div>
+
+  <!-- Login Modal -->
+  <div class="modal-backdrop" id="loginModal">
+    <div class="modal" style="max-width:400px">
+      <h2>🔐 管理员登录</h2>
+      <div class="form-group">
+        <label>管理密码（在服务器 .env 中配置的 ADMIN_PASSWORD）</label>
+        <input type="password" id="loginPassword" placeholder="请输入密码" onkeydown="if(event.key==='Enter') doLogin()" />
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" onclick="doLogin()">登录</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create / Edit Modal -->
+  <div class="modal-backdrop" id="editModal">
+    <div class="modal">
+      <h2>
+        <span id="editModalTitle">新增热梗</span>
+        <button class="btn-sm" onclick="closeModal('editModal')">✕</button>
+      </h2>
+      <input type="hidden" id="editId" />
+      <div class="form-group">
+        <label>梗词 / 流行句式 *</label>
+        <div style="display:flex;gap:8px">
+          <input type="text" id="editTerm" placeholder="例如：草台班子、那咋了" />
+          <button class="btn-primary" id="aiFillBtn" onclick="aiFillCurrent()" style="white-space:nowrap">✨ AI 补全台词</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>情绪/场景标签</label>
+        <div class="checkbox-grid" id="editSceneTags"></div>
+      </div>
+      <div class="form-group">
+        <label>适配漫剧题材</label>
+        <div class="checkbox-grid" id="editGenreTags"></div>
+      </div>
+      <div class="form-group">
+        <label>一句话释义</label>
+        <textarea id="editMeaning" rows="2" placeholder="简短说明这个梗的用法和语境"></textarea>
+      </div>
+      <div class="form-group">
+        <label>漫剧示范台词（最关键，教 AI 怎么自然埋梗）</label>
+        <textarea id="editDialogue" rows="3" placeholder="写一句有画面感、带反差笑点的漫剧示范台词"></textarea>
+      </div>
+      <div class="filter-row">
+        <div class="form-group" style="flex:1">
+          <label>来源类型</label>
+          <select id="editSourceType">
+            <option value="classic">⭐ 经典底库</option>
+            <option value="trending">🔥 热榜新梗</option>
+          </select>
+        </div>
+        <div class="form-group" style="flex:1">
+          <label>热度权重 (0-100)</label>
+          <input type="number" id="editHeat" min="0" max="100" value="85" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button onclick="closeModal('editModal')">取消</button>
+        <button class="btn-primary" onclick="saveMeme()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Prompt Modal -->
+  <div class="modal-backdrop" id="exportModal">
+    <div class="modal" style="max-width:720px">
+      <h2>
+        <span>📋 漫剧剧本热梗 Prompt 素材</span>
+        <button class="btn-sm" onclick="closeModal('exportModal')">✕</button>
+      </h2>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:10px">
+        已按当前筛选条件导出（优先置顶和高热度梗），可直接复制贴给 AI 写剧本或做台词网感润色：
+      </p>
+      <textarea id="exportTextarea" rows="16" readonly style="width:100%;font-family:monospace;font-size:12px"></textarea>
+      <div class="modal-footer">
+        <button onclick="closeModal('exportModal')">关闭</button>
+        <button class="btn-primary" onclick="copyExport()">一键复制</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal">
+      <h2>
+        <span>⚙️ 在线配置（Key 与 AI 查梗接入）</span>
+        <button class="btn-sm" onclick="closeModal('settingsModal')">✕</button>
+      </h2>
+      <div class="form-group">
+        <label>DeepSeek API Key <span id="cfgLlmHint" style="color:var(--ba-blue);font-weight:700"></span></label>
+        <input type="password" id="cfgLlmKey" placeholder="输入新的 sk-...（留空则保持当前 Key 不变）" />
+      </div>
+      <div class="filter-row">
+        <div class="form-group" style="flex:1.4">
+          <label>模型接口 Base URL（兼容 OpenAI 协议）</label>
+          <input type="text" id="cfgBaseUrl" placeholder="https://api.deepseek.com" />
+        </div>
+        <div class="form-group" style="flex:1">
+          <label>模型名称</label>
+          <input type="text" id="cfgModel" placeholder="deepseek-chat" />
+        </div>
+      </div>
+      <div class="filter-row">
+        <div class="form-group" style="flex:1">
+          <label>每日自动抓热榜时间（北京时间：时 / 分）</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="number" id="cfgCronHour" min="0" max="23" value="9" style="width:90px" />
+            <span>:</span>
+            <input type="number" id="cfgCronMin" min="0" max="59" value="30" style="width:90px" />
+          </div>
+        </div>
+        <div class="form-group" style="flex:1.2">
+          <label>公网映射域名（Cloudflare Tunnel）</label>
+          <input type="text" id="cfgDomain" placeholder="meme.cgzhm.top" oninput="updateAiSnippet()" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>AI 自动查梗专用只读 Key（API_KEY） <span id="cfgApiKeyHint" style="color:var(--ba-blue);font-weight:700"></span></label>
+        <div style="display:flex;gap:8px">
+          <input type="text" id="cfgApiKey" placeholder="留空保持不变，或点右侧随机生成" />
+          <button type="button" onclick="genRandomApiKey()" style="white-space:nowrap">🎲 随机生成</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>AI 自动查梗接口地址（保存后可直接给 Antigravity 写剧本/文章调用）</label>
+        <textarea id="cfgAiSnippet" rows="3" readonly style="font-family:monospace;font-size:12px"></textarea>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between">
+        <button id="testLlmBtn" onclick="testLlmSettings()">🔌 保存并测试 Key 连通性</button>
+        <div style="display:flex;gap:10px">
+          <button onclick="closeModal('settingsModal')">取消</button>
+          <button class="btn-primary" onclick="saveSettings()">保存配置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Logs & Import Modal -->
+  <div class="modal-backdrop" id="logsModal">
+    <div class="modal" style="max-width:680px">
+      <h2>
+        <span>📜 任务日志与经典底库导入</span>
+        <button class="btn-sm" onclick="closeModal('logsModal')">✕</button>
+      </h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <button class="btn-hot" id="allBtn" onclick="importSource('all', 'allBtn', '⚡ 一键全量导入三大 GitHub 底库')">⚡ 一键全量导入三大 GitHub 底库</button>
+        <button onclick="loadLogs()">🔄 刷新日志</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+        <button class="btn-primary" id="biliBtn" onclick="importSource('bilibili', 'biliBtn', '📺 B站热梗全量 (BilibiliMemeAtlas)')">📺 B站热梗全量 (BilibiliMemeAtlas)</button>
+        <button class="btn-primary" id="chimeBtn" onclick="importSource('chime', 'chimeBtn', '📥 全网热梗全量 (CHIME)')">📥 全网热梗全量 (CHIME)</button>
+        <button class="btn-primary" id="aliBtn" onclick="importSource('ali-words', 'aliBtn', '💼 大厂黑话全量 (ali-words)')">💼 大厂黑话全量 (ali-words)</button>
+      </div>
+      <div id="logsList"></div>
+      <div class="modal-footer">
+        <button onclick="closeModal('logsModal')">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      token: localStorage.getItem('meme_kb_token') || '',
+      meta: { scene_tags: [], genre_tags: [], auth_required: false },
+      activeScene: '',
+      items: [],
+      total: 0,
+      pageSize: 48,
+      debounceTimer: null,
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 3200);
+    }
+
+    async function api(path, opts = {}) {
+      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      if (state.token) headers['X-Admin-Token'] = state.token;
+      const res = await fetch(path, { ...opts, headers });
+      if (res.status === 401) {
+        openModal('loginModal');
+        throw new Error('需要登录');
+      }
+      if (!res.ok) {
+        let err = `请求失败 (${res.status})`;
+        try { const j = await res.json(); err = j.detail || err; } catch {}
+        throw new Error(err);
+      }
+      const ct = res.headers.get('content-type') || '';
+      return ct.includes('application/json') ? res.json() : res.text();
+    }
+
+    function openModal(id) { document.getElementById(id).classList.add('open'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+    async function doLogin() {
+      const pwd = document.getElementById('loginPassword').value;
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: pwd }),
+        });
+        if (!res.ok) { showToast('密码错误'); return; }
+        const data = await res.json();
+        state.token = data.token || '';
+        localStorage.setItem('meme_kb_token', state.token);
+        closeModal('loginModal');
+        document.getElementById('logoutBtn').style.display = data.auth_required ? 'inline-flex' : 'none';
+        await refreshAll();
+        showToast('登录成功');
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    function logout() {
+      state.token = '';
+      localStorage.removeItem('meme_kb_token');
+      openModal('loginModal');
+    }
+
+    function renderFilterControls() {
+      const genreSel = document.getElementById('genreSelect');
+      genreSel.innerHTML = '<option value="">全部漫剧题材</option>' +
+        state.meta.genre_tags.map(g => `<option value="${g}">${g}</option>`).join('');
+
+      const bar = document.getElementById('sceneTagBar');
+      bar.innerHTML = '<span style="font-size:12px;color:var(--muted);margin-right:4px;">情绪场景：</span>' +
+        `<span class="tag-pill ${state.activeScene === '' ? 'active' : ''}" onclick="selectScene('')">全部</span>` +
+        state.meta.scene_tags.map(t =>
+          `<span class="tag-pill ${state.activeScene === t ? 'active' : ''}" onclick="selectScene('${t}')">${t}</span>`
+        ).join('');
+    }
+
+    function selectScene(tag) {
+      state.activeScene = tag;
+      renderFilterControls();
+      loadMemes();
+    }
+
+    function resetFilters() {
+      document.getElementById('searchInput').value = '';
+      document.getElementById('genreSelect').value = '';
+      document.getElementById('sourceSelect').value = '';
+      state.activeScene = '';
+      renderFilterControls();
+      loadMemes();
+    }
+
+    function debouncedLoad() {
+      clearTimeout(state.debounceTimer);
+      state.debounceTimer = setTimeout(loadMemes, 220);
+    }
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    async function loadStats() {
+      const s = await api('/api/stats');
+      document.getElementById('statTotal').textContent = s.total;
+      document.getElementById('statClassic').textContent = s.classic;
+      document.getElementById('statTrending').textContent = s.trending;
+      document.getElementById('statPinned').textContent = s.pinned;
+      document.getElementById('statLlm').textContent = state.meta.llm_configured
+        ? `✅ ${state.meta.llm_model}`
+        : '⚠️ 未配 Key';
+      document.getElementById('statCron').textContent = `每日 ${(state.meta.cron_schedule || '').slice(0, 5)} 自动炼梗`;
+    }
+
+    async function loadMemes(append = false) {
+      const q = document.getElementById('searchInput').value.trim();
+      const genre = document.getElementById('genreSelect').value;
+      const src = document.getElementById('sourceSelect').value;
+      const offset = append ? state.items.length : 0;
+
+      const params = new URLSearchParams({ limit: String(state.pageSize), offset: String(offset) });
+      if (q) params.set('q', q);
+      if (genre) params.set('genre', genre);
+      if (state.activeScene) params.set('scene', state.activeScene);
+      if (src === 'classic' || src === 'trending') params.set('source_type', src);
+      if (src === 'pinned') params.set('pinned_only', 'true');
+      if (src === 'blocked') params.set('blocked_only', 'true');
+
+      const data = await api(`/api/memes?${params.toString()}`);
+      const batch = data.items || [];
+      state.total = data.total || 0;
+      state.items = append ? state.items.concat(batch) : batch;
+      renderCards(state.items);
+      renderPager();
+    }
+
+    async function loadMoreMemes() {
+      const btn = document.getElementById('loadMoreBtn');
+      btn.disabled = true; btn.textContent = '加载中...';
+      try {
+        await loadMemes(true);
+      } finally {
+        btn.disabled = false; btn.textContent = '加载更多热梗';
+      }
+    }
+
+    function renderPager() {
+      const bar = document.getElementById('pagerBar');
+      const info = document.getElementById('pagerInfo');
+      const btn = document.getElementById('loadMoreBtn');
+      if (state.total === 0) {
+        bar.style.display = 'none';
+        return;
+      }
+      bar.style.display = 'block';
+      info.textContent = `当前已显示 ${state.items.length} / 共 ${state.total} 条热梗`;
+      btn.style.display = state.items.length < state.total ? 'inline-flex' : 'none';
+    }
+
+    function buildCardHtml(m) {
+      return `
+        <article class="card ${m.is_pinned ? 'pinned' : ''} ${m.is_blocked ? 'blocked' : ''}" data-meme-id="${m.id}">
+          <div class="card-head">
+            <div class="card-title">${escapeHtml(m.term)}</div>
+            <div class="badges">
+              ${m.is_pinned ? '<span class="badge badge-pin">📌 置顶</span>' : ''}
+              <span class="badge ${m.source_type === 'trending' ? 'badge-trending' : 'badge-classic'}">
+                ${m.source_type === 'trending' ? '🔥 热榜' : '⭐ 经典'}
+              </span>
+              <span class="badge badge-heat">热度 ${m.heat_score}</span>
+            </div>
+          </div>
+          <div class="card-tags">
+            ${(m.scene_tags || []).map(t => `<span class="mini-tag">${escapeHtml(t)}</span>`).join('')}
+            ${(m.genre_tags || []).map(t => `<span class="mini-tag genre">${escapeHtml(t)}</span>`).join('')}
+          </div>
+          ${m.meaning ? `<div class="card-meaning">${escapeHtml(m.meaning)}</div>` : ''}
+          ${m.example_dialogue ? `
+            <div class="card-dialogue">
+              <span>漫剧示范台词</span>
+              ${escapeHtml(m.example_dialogue)}
+            </div>` : ''}
+          <div class="card-foot">
+            <div class="card-meta">来源: ${escapeHtml(m.source_platform)} · ${escapeHtml((m.updated_at || '').slice(0, 10))}</div>
+            <div class="card-ops">
+              <button class="btn-sm" onclick="copyOne(${m.id})">复制</button>
+              <button class="btn-sm" onclick="togglePin(${m.id}, ${!m.is_pinned})">${m.is_pinned ? '取消置顶' : '置顶'}</button>
+              <button class="btn-sm" onclick="openEditModal(${m.id})">编辑</button>
+              <button class="btn-sm" onclick="toggleBlock(${m.id}, ${!m.is_blocked})">${m.is_blocked ? '恢复' : '屏蔽'}</button>
+              <button class="btn-sm btn-danger" onclick="removeMeme(${m.id})">删</button>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    function renderCards(items) {
+      const box = document.getElementById('cardsContainer');
+      if (!items.length) {
+        box.innerHTML = '<div class="empty-state" style="grid-column:1/-1">暂无符合条件的热梗，试试切换筛选条件或点击「＋ 新增热梗」。</div>';
+        return;
+      }
+      box.innerHTML = items.map(buildCardHtml).join('');
+    }
+
+    function patchCardInPlace(updatedItem) {
+      const idx = state.items.findIndex(x => x.id === updatedItem.id);
+      if (idx !== -1) state.items[idx] = updatedItem;
+      const el = document.querySelector(`[data-meme-id="${updatedItem.id}"]`);
+      if (el) el.outerHTML = buildCardHtml(updatedItem);
+    }
+
+    function removeCardInPlace(id) {
+      state.items = state.items.filter(x => x.id !== id);
+      state.total = Math.max(0, state.total - 1);
+      const el = document.querySelector(`[data-meme-id="${id}"]`);
+      if (el) el.remove();
+      if (!state.items.length) renderCards([]);
+      renderPager();
+    }
+
+    function copyOne(id) {
+      const m = state.items.find(x => x.id === id);
+      if (!m) return;
+      const txt = `【${m.term}】\n含义：${m.meaning}\n示范台词：${m.example_dialogue}`;
+      navigator.clipboard.writeText(txt).then(() => showToast('已复制该热梗到剪贴板'));
+    }
+
+    async function togglePin(id, val) {
+      try {
+        const res = await api(`/api/memes/${id}`, { method: 'PATCH', body: JSON.stringify({ is_pinned: val }) });
+        const src = document.getElementById('sourceSelect').value;
+        if (src === 'pinned' && !val) {
+          removeCardInPlace(id);
+        } else if (res.item) {
+          patchCardInPlace(res.item);
+        }
+        loadStats();
+        showToast(val ? '已置顶为神梗（下次刷新自动排在最前）' : '已取消置顶');
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    async function toggleBlock(id, val) {
+      try {
+        await api(`/api/memes/${id}`, { method: 'PATCH', body: JSON.stringify({ is_blocked: val }) });
+        removeCardInPlace(id);
+        loadStats();
+        showToast(val ? '已屏蔽该尬梗' : '已恢复该热梗');
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    async function removeMeme(id) {
+      if (!confirm('确定永久删除这条热梗吗？')) return;
+      try {
+        await api(`/api/memes/${id}`, { method: 'DELETE' });
+        removeCardInPlace(id);
+        loadStats();
+        showToast('已删除');
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    function renderTagCheckboxes(containerId, allTags, selectedTags) {
+      const set = new Set(selectedTags || []);
+      document.getElementById(containerId).innerHTML = allTags.map(t => `
+        <label class="checkbox-chip">
+          <input type="checkbox" value="${t}" ${set.has(t) ? 'checked' : ''} /> ${t}
+        </label>
+      `).join('');
+    }
+
+    function getCheckedValues(containerId) {
+      return Array.from(document.querySelectorAll(`#${containerId} input:checked`)).map(i => i.value);
+    }
+
+    function openEditModal(id = null) {
+      const m = id ? state.items.find(x => x.id === id) : null;
+      document.getElementById('editModalTitle').textContent = m ? '编辑热梗' : '新增热梗';
+      document.getElementById('editId').value = m ? m.id : '';
+      document.getElementById('editTerm').value = m ? m.term : '';
+      document.getElementById('editMeaning').value = m ? m.meaning : '';
+      document.getElementById('editDialogue').value = m ? m.example_dialogue : '';
+      document.getElementById('editSourceType').value = m ? m.source_type : 'classic';
+      document.getElementById('editHeat').value = m ? m.heat_score : 85;
+      renderTagCheckboxes('editSceneTags', state.meta.scene_tags, m ? m.scene_tags : ['吐槽无语']);
+      renderTagCheckboxes('editGenreTags', state.meta.genre_tags, m ? m.genre_tags : ['全题材通用']);
+      openModal('editModal');
+    }
+
+    async function aiFillCurrent() {
+      const term = document.getElementById('editTerm').value.trim();
+      const meaning = document.getElementById('editMeaning').value.trim();
+      if (!term) { showToast('请先输入梗词'); return; }
+      const btn = document.getElementById('aiFillBtn');
+      btn.disabled = true; btn.textContent = '✨ DeepSeek 生成中...';
+      try {
+        const res = await api('/api/memes/ai-fill', {
+          method: 'POST',
+          body: JSON.stringify({ term, meaning }),
+        });
+        const d = res.item;
+        if (d.meaning) document.getElementById('editMeaning').value = d.meaning;
+        if (d.example_dialogue) document.getElementById('editDialogue').value = d.example_dialogue;
+        renderTagCheckboxes('editSceneTags', state.meta.scene_tags, d.scene_tags);
+        renderTagCheckboxes('editGenreTags', state.meta.genre_tags, d.genre_tags);
+        showToast('已由 DeepSeek 自动补全');
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = '✨ AI 补全台词';
+      }
+    }
+
+    async function saveMeme() {
+      const id = document.getElementById('editId').value;
+      const payload = {
+        term: document.getElementById('editTerm').value.trim(),
+        scene_tags: getCheckedValues('editSceneTags'),
+        genre_tags: getCheckedValues('editGenreTags'),
+        meaning: document.getElementById('editMeaning').value.trim(),
+        example_dialogue: document.getElementById('editDialogue').value.trim(),
+        source_type: document.getElementById('editSourceType').value,
+        heat_score: parseInt(document.getElementById('editHeat').value || '85', 10),
+      };
+      if (!payload.term) { showToast('梗词不能为空'); return; }
+      if (!payload.scene_tags.length) payload.scene_tags = ['吐槽无语'];
+      if (!payload.genre_tags.length) payload.genre_tags = ['全题材通用'];
+
+      try {
+        if (id) {
+          const res = await api(`/api/memes/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+          closeModal('editModal');
+          if (res.item) patchCardInPlace(res.item);
+          loadStats();
+        } else {
+          await api('/api/memes', { method: 'POST', body: JSON.stringify(payload) });
+          closeModal('editModal');
+          await refreshAll();
+        }
+        showToast('保存成功');
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    async function pollJobUntilDone(jobId) {
+      for (let i = 0; i < 120; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        const st = await api(`/api/tasks/status/${jobId}`);
+        if (st.status !== 'running') {
+          return st;
+        }
+      }
+      return { status: 'running', summary: '任务仍在后台运行，稍后可在日志中查看结果' };
+    }
+
+    async function triggerScrape() {
+      const btn = document.getElementById('scrapeBtn');
+      btn.disabled = true; btn.textContent = '⏳ 后台抓热榜炼梗中...';
+      try {
+        const res = await api('/api/tasks/scrape', { method: 'POST' });
+        showToast(res.summary || '已启动后台任务');
+        if (res.job_id) {
+          const done = await pollJobUntilDone(res.job_id);
+          showToast(done.summary || '执行完成');
+        }
+        await refreshAll();
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = '🔥 立即抓热榜炼梗';
+      }
+    }
+
+    async function openExportModal() {
+      const genre = document.getElementById('genreSelect').value;
+      const src = document.getElementById('sourceSelect').value;
+      const params = new URLSearchParams({ limit: '25' });
+      if (genre) params.set('genre', genre);
+      if (state.activeScene) params.set('scene', state.activeScene);
+      if (src === 'classic' || src === 'trending') params.set('source_type', src);
+
+      try {
+        const md = await api(`/api/export/prompt?${params.toString()}`);
+        document.getElementById('exportTextarea').value = md;
+        openModal('exportModal');
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    function copyExport() {
+      const txt = document.getElementById('exportTextarea').value;
+      navigator.clipboard.writeText(txt).then(() => showToast('已复制 Prompt，直接发给 AI 即可'));
+    }
+
+    async function openSettingsModal() {
+      try {
+        const s = await api('/api/settings');
+        document.getElementById('cfgLlmKey').value = '';
+        document.getElementById('cfgLlmHint').textContent = s.llm_configured
+          ? `（已配置：${s.llm_api_key_masked}）`
+          : '（尚未配置）';
+        document.getElementById('cfgBaseUrl').value = s.llm_base_url || 'https://api.deepseek.com';
+        document.getElementById('cfgModel').value = s.llm_model || 'deepseek-chat';
+        document.getElementById('cfgCronHour').value = s.scrape_cron_hour ?? 9;
+        document.getElementById('cfgCronMin').value = s.scrape_cron_minute ?? 30;
+        document.getElementById('cfgDomain').value = s.public_domain || 'meme.cgzhm.top';
+        document.getElementById('cfgApiKey').value = '';
+        document.getElementById('cfgApiKeyHint').textContent = s.api_key_configured
+          ? `（已配置：${s.api_key_masked}）`
+          : '（未单独设置，默认复用管理密码）';
+        updateAiSnippet();
+        openModal('settingsModal');
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    function updateAiSnippet() {
+      const domain = (document.getElementById('cfgDomain').value || 'meme.cgzhm.top')
+        .trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+      const key = document.getElementById('cfgApiKey').value.trim() || '<你的API_KEY>';
+      document.getElementById('cfgAiSnippet').value =
+        `查梗检索: https://${domain}/api/memes?scene=吐槽无语&limit=15\n` +
+        `剧本素材: https://${domain}/api/export/prompt?genre=全题材通用&limit=20\n` +
+        `Header:   Authorization: Bearer ${key}`;
+    }
+
+    function genRandomApiKey() {
+      const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      let out = 'mkb_';
+      for (let i = 0; i < 28; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      document.getElementById('cfgApiKey').value = out;
+      updateAiSnippet();
+      showToast('已生成随机只读 Key，请记得点击保存并复制备份');
+    }
+
+    async function saveSettings(silent = false) {
+      const payload = {
+        llm_base_url: document.getElementById('cfgBaseUrl').value.trim(),
+        llm_model: document.getElementById('cfgModel').value.trim(),
+        public_domain: document.getElementById('cfgDomain').value.trim(),
+        scrape_cron_hour: parseInt(document.getElementById('cfgCronHour').value || '9', 10),
+        scrape_cron_minute: parseInt(document.getElementById('cfgCronMin').value || '30', 10),
+      };
+      const newKey = document.getElementById('cfgLlmKey').value.trim();
+      if (newKey) payload.llm_api_key = newKey;
+      const newApiKey = document.getElementById('cfgApiKey').value.trim();
+      if (newApiKey) payload.api_key = newApiKey;
+
+      try {
+        await api('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
+        state.meta = await (await fetch('/api/meta')).json();
+        await loadStats();
+        if (!silent) {
+          closeModal('settingsModal');
+          showToast('配置已保存到数据库并立即生效');
+        }
+        return true;
+      } catch (e) {
+        showToast(e.message);
+        return false;
+      }
+    }
+
+    async function testLlmSettings() {
+      const btn = document.getElementById('testLlmBtn');
+      btn.disabled = true; btn.textContent = '⏳ 正在测试连接...';
+      try {
+        const ok = await saveSettings(true);
+        if (!ok) return;
+        const res = await api('/api/settings/test-llm', { method: 'POST' });
+        showToast(res.message || 'DeepSeek 连接正常！');
+        await openSettingsModal();
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = '🔌 保存并测试 Key 连通性';
+      }
+    }
+
+    async function openLogsModal() {
+      openModal('logsModal');
+      await loadLogs();
+    }
+
+    async function loadLogs() {
+      try {
+        const res = await api('/api/tasks/logs?limit=20');
+        const list = res.items || [];
+        document.getElementById('logsList').innerHTML = list.length
+          ? list.map(l => `
+              <div class="log-item">
+                <div class="log-head">
+                  <span class="${l.status === 'success' ? 'log-ok' : 'log-fail'}">[${escapeHtml(l.task_name)}] ${escapeHtml(l.status)}</span>
+                  <span style="color:var(--muted)">${escapeHtml(l.created_at)}</span>
+                </div>
+                <div>${escapeHtml(l.summary)}</div>
+                ${l.details ? `<div style="color:var(--muted);margin-top:4px;white-space:pre-wrap">${escapeHtml(l.details)}</div>` : ''}
+              </div>
+            `).join('')
+          : '<div style="color:var(--muted);font-size:13px">暂无任务运行记录</div>';
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    async function importSource(kind, btnId, defaultLabel) {
+      const btn = document.getElementById(btnId);
+      btn.disabled = true; btn.textContent = '⏳ 后台全量拉取导入中...';
+      try {
+        const path = kind === 'all' ? '/api/tasks/import-all' : `/api/tasks/import-${kind}?limit=0`;
+        const res = await api(path, { method: 'POST' });
+        showToast(res.summary || '已启动后台全量导入');
+        if (res.job_id) {
+          const done = await pollJobUntilDone(res.job_id);
+          showToast(done.summary || '导入完成');
+        }
+        await refreshAll();
+        await loadLogs();
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = defaultLabel;
+      }
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadStats(), loadMemes()]);
+    }
+
+    async function bootstrap() {
+      try {
+        state.meta = await (await fetch('/api/meta')).json();
+        renderFilterControls();
+        if (state.meta.auth_required) {
+          document.getElementById('logoutBtn').style.display = 'inline-flex';
+        }
+        await refreshAll();
+      } catch (e) {
+        // 401 opens login modal automatically
+      }
+    }
+
+    bootstrap();
+  </script>
+</body>
+</html>
