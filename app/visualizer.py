@@ -1,9 +1,12 @@
-"""Social media visual card renderer (Pillow PNG, zero external API cost)
+"""Studio-grade social media PNG card renderer (Pillow, zero external API cost)
 + optional OpenAI-compatible AI illustration generator (/v1/images/generations).
 
-Generates:
-- Xiaohongshu (xiaohongshu): 1080x1440 (3:4) swipeable cover + content cards
-- WeChat / Toutiao (wechat / toutiao): 1280x720 (16:9) cover banner + inline summary cards
+Visual guarantees:
+- Genuine Bold CJK font hierarchy (Noto Sans CJK SC Bold on Linux Docker / YaHei Bold on Windows)
+  with automatic faux-bold stroke fallback if only single-weight font exists.
+- CJK kinsoku line-breaking (no orphan leading punctuation, intact ASCII/number tokens).
+- Uniform fixed pill height & baseline alignment across CJK and ASCII tags (#GTA6 == #今日热点).
+- Magazine-grade structured numbered sub-cards (zero empty middle void) + high-contrast quote callout.
 """
 
 import base64
@@ -24,71 +27,216 @@ logger = logging.getLogger(__name__)
 MEDIA_DIR = DATA_DIR / "media"
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 
-# Cross-platform Chinese font discovery (Windows / Linux Docker / macOS)
-BOLD_FONT_CANDIDATES = [
-    r"C:\Windows\Fonts\msyhbd.ttc",
-    r"C:\Windows\Fonts\simhei.ttf",
-    r"C:\Windows\Fonts\msyh.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
-    "/System/Library/Fonts/PingFang.ttc",
+# (path, ttc_index) — For NotoSansCJK TTC, index 2 = Simplified Chinese (SC)
+BOLD_FONT_CANDIDATES: List[Tuple[str, int]] = [
+    (r"C:\Windows\Fonts\msyhbd.ttc", 0),
+    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 2),
+    ("/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc", 2),
+    ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", 2),
+    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc", 2),
+    ("/System/Library/Fonts/PingFang.ttc", 0),
+    (r"C:\Windows\Fonts\simhei.ttf", 0),
+    (r"C:\Windows\Fonts\msyh.ttc", 0),
+    ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
 ]
 
-REGULAR_FONT_CANDIDATES = [
-    r"C:\Windows\Fonts\msyh.ttc",
-    r"C:\Windows\Fonts\simsun.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    "/System/Library/Fonts/PingFang.ttc",
+REGULAR_FONT_CANDIDATES: List[Tuple[str, int]] = [
+    (r"C:\Windows\Fonts\msyh.ttc", 0),
+    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
+    ("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc", 2),
+    ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 2),
+    ("/System/Library/Fonts/PingFang.ttc", 0),
+    ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
+    (r"C:\Windows\Fonts\simhei.ttf", 0),
 ]
 
-# Remove supplementary-plane emoji that standard CJK TTF fonts render as tofu boxes
 EMOJI_RE = re.compile(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]")
+NO_LINE_START = set("、，。！？；：）】》”’.,!?;:%~—…")
+
+CARD_THEMES: Dict[str, Dict[str, Tuple[int, int, int]]] = {
+    "ba_sky": {
+        "bg_top": (232, 245, 255),
+        "bg_bot": (253, 241, 246),
+        "primary": (18, 138, 250),
+        "bright": (79, 179, 255),
+        "border": (159, 216, 255),
+        "sub_bg": (244, 250, 255),
+        "sub_border": (210, 234, 255),
+        "watermark": (235, 245, 255),
+        "text": (38, 52, 84),
+        "muted": (98, 118, 152),
+        "accent": (255, 130, 162),
+        "accent_text": (196, 46, 86),
+        "accent_soft": (255, 241, 245),
+        "chip_bg": (236, 246, 255),
+    },
+    "minimal_ink": {
+        "bg_top": (243, 245, 248),
+        "bg_bot": (235, 239, 244),
+        "primary": (38, 53, 70),
+        "bright": (84, 99, 116),
+        "border": (200, 210, 222),
+        "sub_bg": (247, 249, 251),
+        "sub_border": (222, 228, 236),
+        "watermark": (238, 241, 246),
+        "text": (34, 40, 48),
+        "muted": (104, 116, 132),
+        "accent": (72, 86, 104),
+        "accent_text": (38, 53, 70),
+        "accent_soft": (242, 245, 249),
+        "chip_bg": (240, 243, 247),
+    },
+    "magazine_red": {
+        "bg_top": (254, 243, 242),
+        "bg_bot": (255, 249, 241),
+        "primary": (200, 58, 51),
+        "bright": (228, 98, 90),
+        "border": (242, 182, 178),
+        "sub_bg": (255, 249, 248),
+        "sub_border": (247, 216, 214),
+        "watermark": (253, 238, 237),
+        "text": (42, 36, 36),
+        "muted": (118, 102, 102),
+        "accent": (200, 58, 51),
+        "accent_text": (168, 36, 30),
+        "accent_soft": (254, 240, 239),
+        "chip_bg": (254, 242, 241),
+    },
+    "emerald_tea": {
+        "bg_top": (234, 250, 243),
+        "bg_bot": (244, 252, 248),
+        "primary": (19, 152, 105),
+        "bright": (58, 188, 142),
+        "border": (152, 226, 196),
+        "sub_bg": (243, 252, 248),
+        "sub_border": (204, 238, 222),
+        "watermark": (232, 248, 240),
+        "text": (34, 56, 48),
+        "muted": (92, 122, 110),
+        "accent": (19, 152, 105),
+        "accent_text": (13, 118, 80),
+        "accent_soft": (235, 250, 244),
+        "chip_bg": (235, 250, 244),
+    },
+}
+
+
+def _get_card_palette(theme_id: str) -> Dict[str, Tuple[int, int, int]]:
+    return CARD_THEMES.get(theme_id) or CARD_THEMES["ba_sky"]
 
 
 def _clean_text(text: str) -> str:
     return EMOJI_RE.sub("", str(text or "")).strip()
 
 
-def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = BOLD_FONT_CANDIDATES if bold else REGULAR_FONT_CANDIDATES
-    for path in candidates:
+def _find_dynamic_noto(bold: bool) -> Optional[Tuple[str, int]]:
+    roots = ["/usr/share/fonts", "/usr/local/share/fonts"]
+    keyword = "bold" if bold else "regular"
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _dirs, files in os.walk(root):
+            for fn in files:
+                low = fn.lower()
+                if ("noto" in low and "cjk" in low and "sans" in low) and (keyword in low):
+                    full = os.path.join(dirpath, fn)
+                    return (full, 2 if low.endswith(".ttc") else 0)
+    return None
+
+
+def _load_font(size: int, bold: bool = False) -> Tuple[ImageFont.FreeTypeFont | ImageFont.ImageFont, int]:
+    """Returns (font, extra_stroke_width). Uses stroke_width=1 if bold requested on a single-weight font."""
+    candidates = list(BOLD_FONT_CANDIDATES if bold else REGULAR_FONT_CANDIDATES)
+    dyn = _find_dynamic_noto(bold)
+    if dyn:
+        candidates.insert(0, dyn)
+
+    for path, idx in candidates:
         if os.path.exists(path):
             try:
-                return ImageFont.truetype(path, size=size)
+                font = ImageFont.truetype(path, size=size, index=idx) if path.lower().endswith(".ttc") else ImageFont.truetype(path, size=size)
+                is_true_bold = ("bold" in path.lower()) or ("bd." in path.lower()) or ("black" in path.lower()) or ("simhei" in path.lower())
+                stroke = 1 if (bold and not is_true_bold and size >= 34) else 0
+                return font, stroke
             except Exception:
-                continue
-    return ImageFont.load_default()
+                try:
+                    font = ImageFont.truetype(path, size=size)
+                    is_true_bold = ("bold" in path.lower()) or ("bd." in path.lower())
+                    stroke = 1 if (bold and not is_true_bold and size >= 34) else 0
+                    return font, stroke
+                except Exception:
+                    continue
+    return ImageFont.load_default(), 0
 
 
-def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: int, max_lines: int = 4) -> List[str]:
+def _draw_text(
+    draw: ImageDraw.ImageDraw,
+    pos: Tuple[int, int],
+    text: str,
+    font_pair: Tuple[Any, int],
+    fill: Tuple[int, int, int],
+) -> None:
+    font, stroke = font_pair
+    if stroke > 0:
+        draw.text(pos, text, font=font, fill=fill, stroke_width=stroke, stroke_fill=fill)
+    else:
+        draw.text(pos, text, font=font, fill=fill)
+
+
+def _tokenize_cjk(text: str) -> List[str]:
+    """Split text into tokens keeping ASCII words/numbers intact and CJK chars separate."""
+    return re.findall(r"[A-Za-z0-9]+(?:[.%+-][A-Za-z0-9]+)*|.", text)
+
+
+def _wrap_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font_pair: Tuple[Any, int],
+    max_width: int,
+    max_lines: int = 4,
+) -> List[str]:
+    """Wrap text with CJK kinsoku rules (no orphan leading punctuation, no broken ASCII tokens)."""
+    font, _ = font_pair
     text = _clean_text(text)
     if not text:
         return []
+
+    tokens = _tokenize_cjk(text)
     lines: List[str] = []
     current = ""
-    for ch in text:
-        if ch == "\n":
+
+    for tok in tokens:
+        if tok == "\n":
             if current:
                 lines.append(current)
                 current = ""
             continue
-        candidate = current + ch
+        candidate = current + tok
         bbox = draw.textbbox((0, 0), candidate, font=font)
-        if bbox[2] - bbox[0] <= max_width:
+        if bbox[2] - bbox[0] <= max_width or not current:
             current = candidate
         else:
-            if current:
-                lines.append(current)
-            current = ch
+            # CJK kinsoku: never start a new line with closing/pause punctuation
+            if len(tok) == 1 and tok in NO_LINE_START:
+                current += tok
+                continue
+            lines.append(current)
+            current = tok
             if len(lines) >= max_lines:
                 break
+
     if current and len(lines) < max_lines:
         lines.append(current)
     elif current and len(lines) == max_lines:
-        lines[-1] = lines[-1][:-1] + "…"
+        lines[-1] = lines[-1].rstrip("、，。！？；：") + "…"
+
+    # Prevent tiny 1-2 char widow on last line if previous line can donate 2 chars cleanly
+    if len(lines) >= 2 and len(lines[-1]) <= 2 and len(lines[-2]) >= 8:
+        moved = lines[-2][-2:]
+        if moved[0] not in NO_LINE_START:
+            lines[-2] = lines[-2][:-2]
+            lines[-1] = moved + lines[-1]
+
     return lines
 
 
@@ -108,20 +256,22 @@ def _draw_pill(
     x: int,
     y: int,
     text: str,
-    font,
+    font_pair: Tuple[Any, int],
     bg_color: Tuple[int, int, int],
     text_color: Tuple[int, int, int],
     border_color: Optional[Tuple[int, int, int]] = None,
     pad_x: int = 24,
     pad_y: int = 12,
-) -> int:
-    """Draws a rounded pill and returns its total width."""
+) -> Tuple[int, int]:
+    """Draws a uniform-height rounded pill (identical height for ASCII and CJK) and returns (w, h)."""
+    font, _ = font_pair
     txt = _clean_text(text)
-    bbox = draw.textbbox((0, 0), txt, font=font)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
+    ref_box = draw.textbbox((0, 0), "中文Ag", font=font)
+    ref_h = ref_box[3] - ref_box[1]
+    txt_box = draw.textbbox((0, 0), txt, font=font)
+    tw = txt_box[2] - txt_box[0]
     w = tw + pad_x * 2
-    h = th + pad_y * 2
+    h = ref_h + pad_y * 2
     draw.rounded_rectangle(
         [x, y, x + w, y + h],
         radius=h // 2,
@@ -129,23 +279,24 @@ def _draw_pill(
         outline=border_color,
         width=2 if border_color else 0,
     )
-    draw.text((x + pad_x, y + pad_y - bbox[1]), txt, font=font, fill=text_color)
-    return w
+    # Vertically center using uniform reference baseline so #GTA6 aligns cleanly with #吃瓜
+    ty = y + pad_y - ref_box[1]
+    _draw_text(draw, (x + pad_x - txt_box[0], ty), txt, font_pair, text_color)
+    return w, h
 
 
 def _fallback_slides_from_content(article: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Build slides automatically from article content when slides JSON is missing."""
     raw = str(article.get("content") or "")
-    paras = [p.strip() for p in raw.split("\n") if len(p.strip()) >= 12]
+    paras = [p.strip() for p in raw.split("\n") if len(p.strip()) >= 12 and not p.strip().startswith("#")]
     slides: List[Dict[str, Any]] = []
     chunk_size = max(2, len(paras) // 3) if len(paras) >= 3 else 1
     for i in range(0, min(len(paras), chunk_size * 3), chunk_size):
         chunk = paras[i : i + chunk_size]
         if not chunk:
             continue
-        headline = _clean_text(chunk[0])[:22]
-        points = [_clean_text(p)[:48] for p in chunk[:2]]
-        punchline = _clean_text(chunk[-1])[:42] if len(chunk) > 1 else ""
+        headline = _clean_text(chunk[0])[:18]
+        points = [_clean_text(p)[:40] for p in chunk[:3]]
+        punchline = _clean_text(chunk[-1])[:36] if len(chunk) > 1 else ""
         slides.append(
             {
                 "tag": f"看点 0{len(slides) + 1}",
@@ -157,260 +308,261 @@ def _fallback_slides_from_content(article: Dict[str, Any]) -> List[Dict[str, Any
     return slides[:3]
 
 
-CARD_THEMES: Dict[str, Dict[str, Tuple[int, int, int]]] = {
-    "ba_sky": {
-        "bg_top": (234, 246, 255),
-        "bg_bot": (255, 240, 245),
-        "primary": (18, 138, 250),
-        "bright": (79, 179, 255),
-        "border": (159, 216, 255),
-        "text": (43, 59, 94),
-        "muted": (104, 123, 156),
-        "accent": (255, 143, 171),
-        "accent_soft": (255, 240, 244),
-        "chip_bg": (235, 246, 255),
-    },
-    "minimal_ink": {
-        "bg_top": (244, 246, 248),
-        "bg_bot": (236, 240, 244),
-        "primary": (44, 62, 80),
-        "bright": (87, 101, 116),
-        "border": (205, 214, 224),
-        "text": (38, 44, 52),
-        "muted": (110, 122, 138),
-        "accent": (87, 101, 116),
-        "accent_soft": (245, 247, 250),
-        "chip_bg": (240, 243, 247),
-    },
-    "magazine_red": {
-        "bg_top": (254, 244, 243),
-        "bg_bot": (255, 249, 242),
-        "primary": (200, 62, 55),
-        "bright": (228, 102, 95),
-        "border": (242, 184, 181),
-        "text": (44, 40, 40),
-        "muted": (118, 104, 104),
-        "accent": (200, 62, 55),
-        "accent_soft": (253, 242, 242),
-        "chip_bg": (253, 242, 242),
-    },
-    "emerald_tea": {
-        "bg_top": (236, 251, 244),
-        "bg_bot": (244, 252, 248),
-        "primary": (21, 158, 110),
-        "bright": (64, 192, 146),
-        "border": (156, 229, 199),
-        "text": (38, 59, 51),
-        "muted": (96, 125, 113),
-        "accent": (21, 158, 110),
-        "accent_soft": (238, 252, 246),
-        "chip_bg": (236, 251, 244),
-    },
-}
-
-
-def _get_card_palette(theme_id: str) -> Dict[str, Tuple[int, int, int]]:
-    return CARD_THEMES.get(theme_id) or CARD_THEMES["ba_sky"]
-
-
-def _render_xhs_cover(article: Dict[str, Any], out_path: Path, theme_id: str = "ba_sky") -> None:
-    """1080x1440 Xiaohongshu 3:4 high-CTR cover card with selectable theme palette."""
+def _render_xhs_cover(article: Dict[str, Any], slides: List[Dict[str, Any]], out_path: Path, theme_id: str = "ba_sky") -> None:
+    """1080x1440 Xiaohongshu 3:4 high-CTR magazine cover (rich middle preview list, zero dead void)."""
     W, H = 1080, 1440
     pal = _get_card_palette(theme_id)
     img = Image.new("RGB", (W, H), pal["bg_top"])
     _draw_gradient_bg(img, pal["bg_top"], pal["bg_bot"])
     draw = ImageDraw.Draw(img)
 
-    # Geometric decorative accents
-    draw.polygon([(680, 0), (1080, 0), (1080, 420), (840, 420)], fill=pal["primary"])
-    draw.polygon([(760, 0), (1080, 0), (1080, 300)], fill=pal["bright"])
-    draw.ellipse([780, 1140, 1180, 1540], fill=pal["border"])
+    # Subtle geometric sky accents
+    draw.polygon([(700, 0), (1080, 0), (1080, 400), (860, 400)], fill=pal["primary"])
+    draw.polygon([(780, 0), (1080, 0), (1080, 280)], fill=pal["bright"])
+    draw.ellipse([790, 1160, 1190, 1560], fill=pal["border"])
 
     # Main crisp white rounded frame
-    draw.rounded_rectangle([64, 96, W - 64, H - 96], radius=44, fill=(255, 255, 255), outline=pal["border"], width=4)
+    draw.rounded_rectangle([60, 82, W - 60, H - 82], radius=44, fill=(255, 255, 255), outline=pal["border"], width=4)
 
-    # Top primary strip inside card
-    draw.rounded_rectangle([110, 148, W - 110, 232], radius=24, fill=pal["primary"])
-    f_top = _load_font(34, bold=True)
+    # Top primary header strip
+    draw.rounded_rectangle([104, 130, W - 104, 214], radius=24, fill=pal["primary"])
+    f_top = _load_font(33, bold=True)
     date_str = article.get("article_date") or "TODAY"
-    draw.text((146, 170), f"今日热瓜 & 冲浪速报  ·  {date_str}", font=f_top, fill=(255, 255, 255))
+    _draw_text(draw, (140, 152), f"今日热瓜 & 冲浪速报  ·  {date_str}", f_top, (255, 255, 255))
 
-    # Yellow highlight badge
-    f_badge = _load_font(32, bold=True)
-    _draw_pill(draw, 110, 278, "小红书热梗吃瓜特辑", f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=28, pad_y=14)
+    # Highlight yellow badge
+    f_badge = _load_font(30, bold=True)
+    _draw_pill(draw, 104, 252, "小红书热梗吃瓜特辑", f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=26, pad_y=12)
 
-    # Giant Title
-    f_title = _load_font(78, bold=True)
-    title_lines = _wrap_text(draw, article.get("title") or "今日全网热瓜大汇总", f_title, W - 220, max_lines=4)
-    y = 395
+    # Giant bold title
+    f_title = _load_font(72, bold=True)
+    title_lines = _wrap_text(draw, article.get("title") or "今日全网热瓜大汇总", f_title, W - 216, max_lines=3)
+    y = 352
     for line in title_lines:
-        draw.text((110, y), line, font=f_title, fill=pal["text"])
-        y += 108
+        _draw_text(draw, (104, y), line, f_title, pal["text"])
+        y += 98
 
-    # Accent highlight bar
-    draw.rounded_rectangle([110, y + 20, 290, y + 34], radius=7, fill=pal["accent"])
+    # Accent underline bar
+    draw.rounded_rectangle([104, y + 10, 270, y + 24], radius=7, fill=pal["accent"])
+    y += 56
 
-    # News keyword tags showcase
-    keywords = article.get("tags") or [s.get("headline", "")[:10] for s in (article.get("slides") or []) if s.get("headline")]
+    # Middle "本期看点速览" Preview Box (fills middle cleanly and boosts swipe-through!)
+    preview_heads = [s.get("headline") for s in slides[:3] if s.get("headline")]
+    if preview_heads:
+        box_h = 74 + len(preview_heads) * 76 + 18
+        draw.rounded_rectangle([104, y, W - 104, y + box_h], radius=26, fill=pal["sub_bg"], outline=pal["sub_border"], width=2)
+        _draw_text(draw, (136, y + 24), "本期高能看点速览", _load_font(28, bold=True), pal["primary"])
+        py = y + 78
+        f_prev = _load_font(34, bold=True)
+        f_num = _load_font(24, bold=True)
+        for idx, htxt in enumerate(preview_heads, 1):
+            draw.ellipse([136, py + 4, 178, py + 46], fill=pal["primary"])
+            _draw_text(draw, (150, py + 9), str(idx), f_num, (255, 255, 255))
+            hl = _wrap_text(draw, htxt, f_prev, W - 320, max_lines=1)
+            if hl:
+                _draw_text(draw, (196, py + 3), hl[0], f_prev, pal["text"])
+            py += 74
+        y += box_h + 38
+
+    # News keyword tags (uniform pill height!)
+    keywords = article.get("tags") or [s.get("headline", "")[:8] for s in slides if s.get("headline")]
     if keywords:
-        f_sec = _load_font(30, bold=True)
-        y_m = max(y + 72, 870)
-        draw.text((110, y_m), "本期看点关键词：", font=f_sec, fill=pal["muted"])
-        f_chip = _load_font(30, bold=True)
-        cx, cy = 110, y_m + 58
+        y_m = max(y, H - 410)
+        _draw_text(draw, (104, y_m), "本期看点关键词：", _load_font(28, bold=True), pal["muted"])
+        f_chip = _load_font(28, bold=True)
+        cx, cy = 104, y_m + 50
         for term in keywords[:6]:
             t = f"# {_clean_text(term)}"
             if len(t) <= 2:
                 continue
-            bbox = draw.textbbox((0, 0), t, font=f_chip)
-            est_w = (bbox[2] - bbox[0]) + 48
-            if cx + est_w > W - 110:
-                cx = 110
-                cy += 72
-            if cy > 1150:
+            tb = draw.textbbox((0, 0), t, font=f_chip[0])
+            est_w = (tb[2] - tb[0]) + 44
+            if cx + est_w > W - 104:
+                cx = 104
+                cy += 68
+            if cy > H - 250:
                 break
-            w_used = _draw_pill(draw, cx, cy, t, f_chip, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=24, pad_y=12)
-            cx += w_used + 16
+            w_used, _ = _draw_pill(draw, cx, cy, t, f_chip, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=22, pad_y=11)
+            cx += w_used + 14
 
     # Bottom swipe cue
-    draw.rounded_rectangle([110, H - 226, W - 110, H - 144], radius=24, fill=pal["chip_bg"], outline=pal["border"], width=2)
-    f_foot = _load_font(32, bold=True)
-    draw.text((150, H - 204), "向左滑动看今日吃瓜精华卡片  >>>", font=f_foot, fill=pal["primary"])
+    draw.rounded_rectangle([104, H - 208, W - 104, H - 128], radius=24, fill=pal["chip_bg"], outline=pal["border"], width=2)
+    _draw_text(draw, (148, H - 186), "向左滑动看今日吃瓜精华卡片  >>>", _load_font(31, bold=True), pal["primary"])
 
     img.save(out_path, format="PNG", optimize=True)
 
 
 def _render_xhs_slide(slide: Dict[str, Any], idx: int, total: int, out_path: Path, theme_id: str = "ba_sky") -> None:
-    """1080x1440 Xiaohongshu swipeable content slide card."""
+    """1080x1440 Xiaohongshu swipeable slide with numbered sub-cards and high-contrast quote box."""
     W, H = 1080, 1440
     pal = _get_card_palette(theme_id)
     img = Image.new("RGB", (W, H), pal["bg_top"])
     _draw_gradient_bg(img, pal["bg_top"], (250, 252, 255))
     draw = ImageDraw.Draw(img)
 
-    draw.rounded_rectangle([58, 72, W - 58, H - 72], radius=40, fill=(255, 255, 255), outline=pal["border"], width=4)
+    # Main white card
+    draw.rounded_rectangle([54, 66, W - 54, H - 66], radius=40, fill=(255, 255, 255), outline=pal["border"], width=4)
 
-    f_tag = _load_font(32, bold=True)
+    # Subtle oversized watermark number in top right (clear below page counter)
+    _draw_text(draw, (W - 285, 175), f"{idx:02d}", _load_font(150, bold=True), pal["watermark"])
+
+    # Header tag pill + page indicator
+    f_tag = _load_font(30, bold=True)
     tag_text = slide.get("tag") or f"今日热瓜 0{idx}"
-    _draw_pill(draw, 104, 128, tag_text, f_tag, pal["primary"], (255, 255, 255), pad_x=28, pad_y=13)
-    draw.text((W - 210, 140), f"{idx + 1} / {total + 1}", font=_load_font(32, bold=True), fill=pal["muted"])
+    _draw_pill(draw, 100, 120, tag_text, f_tag, pal["primary"], (255, 255, 255), pad_x=26, pad_y=12)
+    _draw_text(draw, (W - 200, 132), f"{idx + 1} / {total + 1}", _load_font(30, bold=True), pal["muted"])
 
-    f_head = _load_font(62, bold=True)
-    head_lines = _wrap_text(draw, slide.get("headline") or "", f_head, W - 208, max_lines=3)
-    y = 240
+    # Headline
+    f_head = _load_font(58, bold=True)
+    head_lines = _wrap_text(draw, slide.get("headline") or "", f_head, W - 220, max_lines=3)
+    y = 228
     for line in head_lines:
-        draw.text((104, y), line, font=f_head, fill=pal["text"])
-        y += 84
+        _draw_text(draw, (100, y), line, f_head, pal["text"])
+        y += 80
 
-    draw.line([(104, y + 20), (W - 104, y + 20)], fill=pal["border"], width=3)
+    draw.rounded_rectangle([100, y + 12, 240, y + 22], radius=5, fill=pal["bright"])
     y += 58
 
-    f_body = _load_font(40, bold=False)
-    for pt in (slide.get("points") or [])[:4]:
-        pt_lines = _wrap_text(draw, pt, f_body, W - 255, max_lines=3)
+    # Numbered structured sub-cards (eliminates empty middle void!)
+    f_body = _load_font(37, bold=False)
+    f_num = _load_font(26, bold=True)
+    points = [p for p in (slide.get("points") or []) if _clean_text(p)][:4]
+    max_sub_bottom = H - 430
+
+    for p_idx, pt in enumerate(points, 1):
+        pt_lines = _wrap_text(draw, pt, f_body, W - 300, max_lines=3)
         if not pt_lines:
             continue
-        draw.ellipse([108, y + 14, 132, y + 38], fill=pal["bright"])
+        card_h = max(112, len(pt_lines) * 56 + 48)
+        if y + card_h > max_sub_bottom:
+            break
+        draw.rounded_rectangle([100, y, W - 100, y + card_h], radius=22, fill=pal["sub_bg"], outline=pal["sub_border"], width=2)
+        # Number circle badge
+        cy_badge = y + 32
+        draw.ellipse([128, cy_badge, 174, cy_badge + 46], fill=pal["primary"])
+        _draw_text(draw, (143, cy_badge + 6), str(p_idx), f_num, (255, 255, 255))
+        ty = y + 28
         for pl in pt_lines:
-            draw.text((154, y), pl, font=f_body, fill=pal["text"])
-            y += 60
-        y += 28
+            _draw_text(draw, (196, ty), pl, f_body, pal["text"])
+            ty += 56
+        y += card_h + 24
 
+    # High-contrast MomoTalk Punchline Callout Box (inset rounded accent bar, crisp berry text)
     punch = _clean_text(slide.get("punchline") or "")
     if punch:
-        box_top = max(y + 24, H - 390)
-        box_bot = H - 135
-        draw.rounded_rectangle([104, box_top, W - 104, box_bot], radius=28, fill=pal["accent_soft"], outline=pal["accent"], width=3)
-        draw.rounded_rectangle([104, box_top, 122, box_bot], radius=8, fill=pal["accent"])
-        draw.text((150, box_top + 26), "热梗神吐槽", font=_load_font(30, bold=True), fill=pal["accent"])
+        box_top = H - 396
+        box_bot = H - 154
+        draw.rounded_rectangle([100, box_top, W - 100, box_bot], radius=28, fill=pal["accent_soft"], outline=pal["accent"], width=3)
+        # Inset rounded vertical bar (strictly inside rounded corners!)
+        draw.rounded_rectangle([126, box_top + 28, 138, box_bot - 28], radius=6, fill=pal["accent_text"])
+        _draw_text(draw, (162, box_top + 28), "热梗神吐槽", _load_font(31, bold=True), pal["accent_text"])
         f_punch = _load_font(38, bold=True)
-        p_lines = _wrap_text(draw, punch, f_punch, W - 290, max_lines=3)
-        py = box_top + 78
+        p_lines = _wrap_text(draw, punch, f_punch, W - 304, max_lines=3)
+        py = box_top + 84
         for pl in p_lines:
-            draw.text((150, py), pl, font=f_punch, fill=pal["text"])
+            _draw_text(draw, (162, py), pl, f_punch, pal["text"])
             py += 54
 
+    # Crisp magazine footer line
+    _draw_text(draw, (104, H - 118), "每日热梗 & 新闻 · 社媒内容工作台", _load_font(24, bold=False), pal["muted"])
     img.save(out_path, format="PNG", optimize=True)
 
 
 def _render_landscape_cover(article: Dict[str, Any], out_path: Path, theme_id: str = "ba_sky") -> None:
-    """1280x720 (16:9) cover banner for WeChat Official Account & Toutiao."""
+    """1280x720 (16:9) crisp bold cover banner for WeChat Official Account & Toutiao."""
     W, H = 1280, 720
     pal = _get_card_palette(theme_id)
     img = Image.new("RGB", (W, H), pal["primary"])
     _draw_gradient_bg(img, pal["primary"], pal["bright"])
     draw = ImageDraw.Draw(img)
 
-    draw.polygon([(820, 0), (1280, 0), (1280, 720), (1040, 720)], fill=pal["bright"])
-    draw.rounded_rectangle([54, 54, W - 54, H - 54], radius=34, fill=(255, 255, 255), outline=pal["border"], width=3)
+    draw.polygon([(830, 0), (1280, 0), (1280, 720), (1050, 720)], fill=pal["bright"])
+    draw.rounded_rectangle([48, 48, W - 48, H - 48], radius=34, fill=(255, 255, 255), outline=pal["border"], width=3)
 
     plat = article.get("platform") or "wechat"
     badge_txt = "AI 科技前沿 · 深度锐评" if plat == "wechat" else "今日全网精华 · 一站看懂"
     date_str = article.get("article_date") or ""
-    f_badge = _load_font(28, bold=True)
-    bw = _draw_pill(draw, 98, 96, badge_txt, f_badge, pal["primary"], (255, 255, 255), pad_x=24, pad_y=11)
-    _draw_pill(draw, 98 + bw + 16, 96, date_str, f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=22, pad_y=11)
+    f_badge = _load_font(27, bold=True)
+    bw, _ = _draw_pill(draw, 94, 90, badge_txt, f_badge, pal["primary"], (255, 255, 255), pad_x=24, pad_y=11)
+    _draw_pill(draw, 94 + bw + 14, 90, date_str, f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=22, pad_y=11)
 
-    f_title = _load_font(62, bold=True)
-    lines = _wrap_text(draw, article.get("title") or "今日热点精华速览", f_title, W - 200, max_lines=3)
-    y = 205
+    # Bold Title
+    f_title = _load_font(60, bold=True)
+    lines = _wrap_text(draw, article.get("title") or "今日热点精华速览", f_title, W - 196, max_lines=3)
+    y = 196
     for line in lines:
-        draw.text((98, y), line, font=f_title, fill=pal["text"])
-        y += 88
+        _draw_text(draw, (94, y), line, f_title, pal["text"])
+        y += 84
 
-    draw.rounded_rectangle([98, H - 190, 240, H - 178], radius=6, fill=pal["accent"])
+    # Accent bar + uniform-height keyword tags
+    draw.rounded_rectangle([94, H - 202, 240, H - 190], radius=6, fill=pal["accent"])
     keywords = article.get("tags") or [s.get("headline", "")[:10] for s in (article.get("slides") or []) if s.get("headline")]
     f_chip = _load_font(26, bold=True)
-    cx = 98
+    cx = 94
     for term in keywords[:5]:
-        t = f"#{_clean_text(term)}"
-        if len(t) <= 1:
+        t = f"# {_clean_text(term)}"
+        if len(t) <= 2:
             continue
-        bbox = draw.textbbox((0, 0), t, font=f_chip)
-        est_w = (bbox[2] - bbox[0]) + 40
-        if cx + est_w > W - 98:
+        tb = draw.textbbox((0, 0), t, font=f_chip[0])
+        est_w = (tb[2] - tb[0]) + 40
+        if cx + est_w > W - 94:
             break
-        w_used = _draw_pill(draw, cx, H - 154, t, f_chip, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=20, pad_y=10)
+        w_used, _ = _draw_pill(draw, cx, H - 162, t, f_chip, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=20, pad_y=10)
         cx += w_used + 14
 
     img.save(out_path, format="PNG", optimize=True)
 
 
 def _render_landscape_slide(slide: Dict[str, Any], idx: int, out_path: Path, theme_id: str = "ba_sky") -> None:
-    """1280x720 (16:9) inline summary graphic card for WeChat / Toutiao articles."""
+    """1280x720 (16:9) structured summary graphic card for WeChat / Toutiao articles."""
     W, H = 1280, 720
     pal = _get_card_palette(theme_id)
     img = Image.new("RGB", (W, H), pal["bg_top"])
     _draw_gradient_bg(img, pal["bg_top"], (250, 252, 255))
     draw = ImageDraw.Draw(img)
 
-    draw.rounded_rectangle([46, 42, W - 46, H - 42], radius=30, fill=(255, 255, 255), outline=pal["border"], width=3)
-    f_tag = _load_font(26, bold=True)
-    _draw_pill(draw, 86, 78, slide.get("tag") or f"精华要点 0{idx}", f_tag, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=22, pad_y=9)
+    draw.rounded_rectangle([42, 38, W - 42, H - 38], radius=30, fill=(255, 255, 255), outline=pal["border"], width=3)
+    _draw_text(draw, (W - 220, 62), f"{idx:02d}", _load_font(120, bold=True), pal["watermark"])
 
-    f_head = _load_font(48, bold=True)
-    h_lines = _wrap_text(draw, slide.get("headline") or "", f_head, W - 180, max_lines=2)
-    y = 152
+    f_tag = _load_font(25, bold=True)
+    _draw_pill(draw, 82, 72, slide.get("tag") or f"精华要点 0{idx}", f_tag, pal["primary"], (255, 255, 255), pad_x=22, pad_y=9)
+
+    f_head = _load_font(46, bold=True)
+    h_lines = _wrap_text(draw, slide.get("headline") or "", f_head, W - 240, max_lines=2)
+    y = 142
     for hl in h_lines:
-        draw.text((86, y), hl, font=f_head, fill=pal["text"])
-        y += 66
+        _draw_text(draw, (82, y), hl, f_head, pal["text"])
+        y += 62
 
-    y += 18
-    f_body = _load_font(32, bold=False)
-    for pt in (slide.get("points") or [])[:3]:
-        p_lines = _wrap_text(draw, pt, f_body, W - 220, max_lines=2)
+    y += 14
+    f_body = _load_font(30, bold=False)
+    f_num = _load_font(20, bold=True)
+    for p_idx, pt in enumerate((slide.get("points") or [])[:3], 1):
+        p_lines = _wrap_text(draw, pt, f_body, W - 260, max_lines=2)
         if not p_lines:
             continue
-        draw.ellipse([90, y + 11, 110, y + 31], fill=pal["bright"])
+        box_h = max(68, len(p_lines) * 42 + 24)
+        if y + box_h > H - 196:
+            break
+        draw.rounded_rectangle([82, y, W - 82, y + box_h], radius=16, fill=pal["sub_bg"], outline=pal["sub_border"], width=2)
+        draw.ellipse([104, y + 18, 138, y + 52], fill=pal["primary"])
+        _draw_text(draw, (115, y + 22), str(p_idx), f_num, (255, 255, 255))
+        ty = y + 14
         for pl in p_lines:
-            draw.text((128, y), pl, font=f_body, fill=pal["text"])
-            y += 48
-        y += 14
+            _draw_text(draw, (156, ty), pl, f_body, pal["text"])
+            ty += 42
+        y += box_h + 14
 
     punch = _clean_text(slide.get("punchline") or "")
     if punch:
-        draw.rounded_rectangle([86, H - 178, W - 86, H - 78], radius=20, fill=pal["accent_soft"], outline=pal["accent"], width=2)
-        draw.text((114, H - 150), f"热梗锐评：{punch[:34]}", font=_load_font(30, bold=True), fill=pal["accent"])
+        draw.rounded_rectangle([82, H - 168, W - 82, H - 70], radius=20, fill=pal["accent_soft"], outline=pal["accent"], width=2)
+        draw.rounded_rectangle([102, H - 148, 112, H - 90], radius=5, fill=pal["accent_text"])
+        f_punch = _load_font(29, bold=True)
+        pl = _wrap_text(draw, f"热梗锐评：{punch}", f_punch, W - 240, max_lines=2)
+        py = H - 150 if len(pl) > 1 else H - 138
+        for line in pl:
+            _draw_text(draw, (130, py), line, f_punch, pal["accent_text"])
+            py += 38
 
     img.save(out_path, format="PNG", optimize=True)
 
@@ -425,7 +577,6 @@ def get_runtime_image_config() -> Dict[str, str]:
 
 
 def generate_ai_illustration(prompt: str, article_id: int, platform: str = "xiaohongshu") -> Optional[str]:
-    """Optional AI text-to-image via OpenAI-compatible /images/generations (e.g. SiliconFlow Kolors/Flux, DALL-E)."""
     cfg = get_runtime_image_config()
     if not cfg["api_key"] or not prompt.strip():
         return None
@@ -463,7 +614,7 @@ def generate_ai_illustration(prompt: str, article_id: int, platform: str = "xiao
 
 
 def render_article_images(article: Dict[str, Any], include_ai_image: bool = True, theme_id: Optional[str] = None) -> List[str]:
-    """Render full set of PNG social cards for an article and return list of /api/media/... URLs."""
+    """Render full set of studio-grade PNG social cards for an article."""
     art_id = int(article["id"])
     platform = article.get("platform") or "xiaohongshu"
     theme = theme_id or article.get("theme") or "ba_sky"
@@ -472,7 +623,7 @@ def render_article_images(article: Dict[str, Any], include_ai_image: bool = True
 
     if platform == "xiaohongshu":
         cover_name = f"art_{art_id}_0_cover.png"
-        _render_xhs_cover(article, MEDIA_DIR / cover_name, theme_id=theme)
+        _render_xhs_cover(article, slides, MEDIA_DIR / cover_name, theme_id=theme)
         urls.append(f"/api/media/{cover_name}")
         for idx, sl in enumerate(slides[:4], 1):
             sname = f"art_{art_id}_{idx}_slide.png"

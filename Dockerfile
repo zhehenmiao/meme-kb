@@ -6,8 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install curl for healthcheck, tzdata for cron, and Chinese fonts for PNG social card rendering
-RUN apt-get update && apt-get install -y --no-install-recommends curl tzdata fonts-wqy-zenhei \
+# Install curl for healthcheck, tzdata for cron, and Noto Sans CJK (includes genuine Bold weight) for crisp PNG cards
+RUN apt-get update && apt-get install -y --no-install-recommends curl tzdata fonts-noto-cjk \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
     && rm -rf /var/lib/apt/lists/*
 
