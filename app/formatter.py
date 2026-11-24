@@ -11,6 +11,8 @@ import html
 import re
 from typing import Any, Dict, List
 
+from app.config import AI_DISCLAIMER_TEXT
+
 LAYOUT_THEMES: Dict[str, Dict[str, str]] = {
     "ba_sky": {
         "id": "ba_sky",
@@ -202,6 +204,15 @@ def _render_wechat_html(article: Dict[str, Any], theme: Dict[str, str]) -> str:
             list_buf.append(_inline_md(m_li.group(1).strip(), theme))
             continue
 
+        # AI generated disclosure line styled as clean subtle footer note
+        if line.startswith(("声明：", "声明:", "注：本文", "本文内容及配图由 AI")):
+            flush_list()
+            blocks.append(
+                f'<p style="margin:20px 0 8px;padding-top:12px;border-top:1px solid {theme["border"]};'
+                f'font-size:12px;line-height:1.6;color:{theme["muted"]};">{html.escape(line)}</p>'
+            )
+            continue
+
         # Normal paragraph
         flush_list()
         blocks.append(
@@ -210,6 +221,13 @@ def _render_wechat_html(article: Dict[str, Any], theme: Dict[str, str]) -> str:
         )
 
     flush_list()
+
+    # Ensure AI generated disclaimer is always present at the bottom
+    if "AI" not in content[-50:] and "ai" not in content[-50:]:
+        blocks.append(
+            f'<p style="margin:20px 0 8px;padding-top:12px;border-top:1px solid {theme["border"]};'
+            f'font-size:12px;line-height:1.6;color:{theme["muted"]};">{html.escape(AI_DISCLAIMER_TEXT)}</p>'
+        )
 
     # Footer tags box
     if tags:
@@ -227,7 +245,7 @@ def _render_wechat_html(article: Dict[str, Any], theme: Dict[str, str]) -> str:
     inner = "\n".join(blocks)
     return (
         f'<section style="font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\',\'Hiragino Sans GB\','
-        f'\'Microsoft YaHei\',sans-serif;padding:6px 4px;color:{theme["text"]};">\n'
+        f'\'Microsoft YaHei\',\'Noto Sans SC\',sans-serif;font-weight:400;padding:6px 4px;color:{theme["text"]};">\n'
         f'{inner}\n</section>'
     )
 
@@ -281,6 +299,8 @@ def _render_toutiao_html(article: Dict[str, Any], theme: Dict[str, str]) -> str:
         blocks.append(f"<p>{_inline_md(line, theme, simple=True)}</p>")
 
     flush_list()
+    if "AI" not in content[-50:] and "ai" not in content[-50:]:
+        blocks.append(f"<p><em>{html.escape(AI_DISCLAIMER_TEXT)}</em></p>")
     if tags:
         tag_str = " ".join(f"#{html.escape(str(t).lstrip('#'))}" for t in tags[:8])
         blocks.append(f"<p><strong>{tag_str}</strong></p>")

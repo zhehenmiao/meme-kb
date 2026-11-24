@@ -7,13 +7,15 @@
 import json
 import re
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from openai import OpenAI
 
 from app.config import (
+    AI_DISCLAIMER_TEXT,
     GENRE_TAGS,
     NEWS_CATEGORIES,
     PLATFORM_NEWS_RULES,
+    PLATFORM_TITLE_LIMITS,
     SCENE_TAGS,
     TARGET_PLATFORMS,
     WRITING_STYLES,
@@ -74,13 +76,13 @@ PLATFORM_GUIDE = {
     "xiaohongshu": (
         "目标平台：小红书（娱乐吃瓜 / 饭圈热点 / 热门八卦图文，多图轮播笔记）。\n"
         "- 选题调性：专注吃瓜、饭圈大事件、网红明星与生活热议，**绝对不要写枯燥硬核科技/芯片/论文内容**。\n"
-        "- 标题：18~24字，带情绪/吃瓜感/悬念，用 1~2 个 Emoji，像爆款吃瓜笔记。\n"
+        "- **标题字数红线（极其重要）**：主标题和全部 3 个备选标题，每一条都必须**严格 ≤ 20 个字**（含标点与 Emoji，推荐 13~20 字；超过 20 字小红书无法发布！）。\n"
         "- **字数与充实度硬要求**：正文必须写足 **900~1250 字**！不要一两句草草带过，请挑 4~5 个最炸裂的瓜，每个瓜用【带Emoji小标题】展开 **160~220 字**：讲清前因后果 + 离谱细节 + 网友神评反应 + 你自己的活人吐槽 + 自然埋入热梗，最后一段写一段走心/搞笑总结并抛一个评论区必吵的站队问题。"
     ),
     "wechat": (
         "目标平台：微信公众号（AI 科技前沿 + 重磅热新闻深度速览）。\n"
         "- 选题调性：以 AI 科技大事为主轴，融合黄仁勋/大厂/全球重磅热新闻，有专业洞察但不端着。\n"
-        "- 标题：有信息量又有态度，让人一眼想点开看内幕或神点评。\n"
+        "- **标题字数红线（极其重要）**：主标题和全部 3 个备选标题，每一条都必须**严格 ≤ 30 个字**（含标点，推荐 16~30 字）。\n"
         "- **排版与字数要求**：正文 **1200~1800 字**，使用标准 Markdown 排版方便自动转微信精排 HTML：\n"
         "  * 用 `## 小标题` 划分 3~4 个板块；\n"
         "  * 关键事实、数字或反转句用 `**加粗**` 标亮（每段最多 1~2 处，不过度）；\n"
@@ -89,10 +91,19 @@ PLATFORM_GUIDE = {
     "toutiao": (
         "目标平台：今日头条（全网全领域精华大盘点）。\n"
         "- 选题调性：科技、社会、财经、国际、娱乐吃瓜全部融进去，每个领域只取今天最炸裂的 1~2 条精华，让读者三分钟看透今天全网大事。\n"
-        "- 标题：直给有冲击力，善用数字、对比和悬念（如“今天全网炸锅的5件事：从黄仁勋复职到……”）。\n"
+        "- **标题字数红线（极其重要）**：主标题和全部 3 个备选标题，每一条都必须**严格 ≤ 30 个字**（符合今日头条 30 字上限，推荐 18~30 字），直给有冲击力，善用数字、对比和悬念。\n"
         "- **排版与字数要求**：正文 **1000~1500 字**，用 `## 【1】板块标题` 串联各领域精华，核心亮点用 `**加粗**`，每条最后用 `> 神总结：...` 带一句热梗点评，结尾抛出开放话题引导头条评论区盖楼。"
     ),
 }
+
+
+def clamp_title(title: str, platform: str) -> str:
+    """Enforce strict platform title length limit (xiaohongshu<=20, wechat<=20, toutiao<=30)."""
+    max_len = PLATFORM_TITLE_LIMITS.get(platform, 30)
+    t = str(title or "").strip()
+    if len(t) <= max_len:
+        return t
+    return t[:max_len].rstrip("、，。：；—- ")
 
 
 def select_news_for_platform(
@@ -307,7 +318,11 @@ def extract_memes_from_topics(topics: List[Dict[str, str]]) -> List[Dict[str, An
     return [c for item in raw_items if (c := _sanitize_meme(item))]
 
 
-def extract_news_from_topics(topics: List[Dict[str, str]], news_date: str = "") -> List[Dict[str, Any]]:
+def extract_news_from_topics(
+    topics: List[Dict[str, str]],
+    news_date: str = "",
+    recent_titles: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
     if not topics:
         return []
     today = news_date or datetime.now().strftime("%Y-%m-%d")
@@ -317,7 +332,20 @@ def extract_news_from_topics(topics: List[Dict[str, str]], news_date: str = "") 
         url_part = f" ({t['url']})" if t.get("url") else ""
         lines.append(f"- [{t['platform']}] {t['title']}{url_part}")
 
-    user_prompt = f"今天是 {today}。请从以下多平台热榜中去重并整理出 8~14 条今日精选新闻：\n\n" + "\n".join(lines)
+    dedup_block = ""
+    if recent_titles:
+        shown = "\n".join(f"  * {title}" for title in recent_titles[:60])
+        dedup_block = (
+            "\n\n【近 3 天已经报道/入库过的旧闻清单（严格避重）】\n"
+            "以下事件最近 3 天已经收录过。就算今天还在热榜上换了标题说法，除非今天发生了重大新反转/新进展，"
+            "否则一律跳过不要重复入选：\n"
+            f"{shown}\n"
+        )
+
+    user_prompt = (
+        f"今天是 {today}。请从以下多平台热榜中去重并整理出 10~16 条今日精选新事件：{dedup_block}\n"
+        "【今日抓取的多平台热榜】\n" + "\n".join(lines)
+    )
 
     client, model = _get_client()
     resp = client.chat.completions.create(
@@ -438,17 +466,21 @@ def generate_human_article(
     obj = json.loads(_strip_json_fences(resp.choices[0].message.content or "{}"))
 
     tags = [str(t).lstrip("#").strip() for t in (obj.get("tags") or []) if str(t).strip()]
-    alt_titles = [str(t).strip() for t in (obj.get("alt_titles") or []) if str(t).strip()]
+    alt_titles = [clamp_title(str(t).strip(), platform) for t in (obj.get("alt_titles") or []) if str(t).strip()]
     used_memes = [str(t).strip() for t in (obj.get("used_meme_terms") or []) if str(t).strip()]
     slides = [s for s in (obj.get("slides") or []) if isinstance(s, dict) and s.get("headline")][:5]
+    raw_title = str(obj.get("title") or f"{today} 今日热点速览").strip()
+    body_content = str(obj.get("content") or "").strip()
+    if body_content and "AI" not in body_content[-45:] and "由 AI" not in body_content[-45:]:
+        body_content = f"{body_content}\n\n{AI_DISCLAIMER_TEXT}"
 
     return {
         "article_date": today,
         "platform": platform,
         "style": style,
-        "title": str(obj.get("title") or f"{today} 今日冲浪热梗与要闻速览").strip(),
+        "title": clamp_title(raw_title, platform),
         "alt_titles": alt_titles[:5],
-        "content": str(obj.get("content") or "").strip(),
+        "content": body_content,
         "tags": tags[:10],
         "cover_prompt": str(obj.get("cover_prompt") or "").strip(),
         "slides": slides,

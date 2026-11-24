@@ -468,8 +468,51 @@ def _render_xhs_slide(slide: Dict[str, Any], idx: int, total: int, out_path: Pat
     img.save(out_path, format="PNG", optimize=True)
 
 
+def _render_wechat_cover_235(article: Dict[str, Any], out_path: Path, theme_id: str = "ba_sky") -> None:
+    """1410x600 (exact 2.35:1) official WeChat Official Account primary cover banner."""
+    W, H = 1410, 600
+    pal = _get_card_palette(theme_id)
+    img = Image.new("RGB", (W, H), pal["primary"])
+    _draw_gradient_bg(img, pal["primary"], pal["bright"])
+    draw = ImageDraw.Draw(img)
+
+    draw.polygon([(940, 0), (1410, 0), (1410, 600), (1140, 600)], fill=pal["bright"])
+    draw.rounded_rectangle([42, 38, W - 42, H - 38], radius=30, fill=(255, 255, 255), outline=pal["border"], width=3)
+
+    date_str = article.get("article_date") or ""
+    f_badge = _load_font(26, bold=True)
+    bw, _ = _draw_pill(draw, 86, 72, "AI 科技前沿 · 深度锐评", f_badge, pal["primary"], (255, 255, 255), pad_x=24, pad_y=10)
+    _draw_pill(draw, 86 + bw + 14, 72, date_str, f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=22, pad_y=10)
+
+    # Bold Title (fits up to 30 chars cleanly in 2 balanced lines)
+    f_title = _load_font(62, bold=True)
+    lines = _wrap_text(draw, article.get("title") or "今日 AI 科技与热点速览", f_title, W - 180, max_lines=2)
+    y = 178 if len(lines) == 2 else 218
+    for line in lines:
+        _draw_text(draw, (86, y), line, f_title, pal["text"])
+        y += 88
+
+    # Accent bar + uniform-height keyword tags
+    draw.rounded_rectangle([86, H - 172, 236, H - 160], radius=6, fill=pal["accent"])
+    keywords = article.get("tags") or [s.get("headline", "")[:10] for s in (article.get("slides") or []) if s.get("headline")]
+    f_chip = _load_font(25, bold=True)
+    cx = 86
+    for term in keywords[:6]:
+        t = f"# {_clean_text(term)}"
+        if len(t) <= 2:
+            continue
+        tb = draw.textbbox((0, 0), t, font=f_chip[0])
+        est_w = (tb[2] - tb[0]) + 40
+        if cx + est_w > W - 86:
+            break
+        w_used, _ = _draw_pill(draw, cx, H - 136, t, f_chip, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=20, pad_y=9)
+        cx += w_used + 14
+
+    img.save(out_path, format="PNG", optimize=True)
+
+
 def _render_landscape_cover(article: Dict[str, Any], out_path: Path, theme_id: str = "ba_sky") -> None:
-    """1280x720 (16:9) crisp bold cover banner for WeChat Official Account & Toutiao."""
+    """1280x720 (16:9) crisp bold cover banner for Toutiao."""
     W, H = 1280, 720
     pal = _get_card_palette(theme_id)
     img = Image.new("RGB", (W, H), pal["primary"])
@@ -631,7 +674,10 @@ def render_article_images(article: Dict[str, Any], include_ai_image: bool = True
             urls.append(f"/api/media/{sname}")
     else:
         cover_name = f"art_{art_id}_0_cover.png"
-        _render_landscape_cover(article, MEDIA_DIR / cover_name, theme_id=theme)
+        if platform == "wechat":
+            _render_wechat_cover_235(article, MEDIA_DIR / cover_name, theme_id=theme)
+        else:
+            _render_landscape_cover(article, MEDIA_DIR / cover_name, theme_id=theme)
         urls.append(f"/api/media/{cover_name}")
         for idx, sl in enumerate(slides[:2], 1):
             sname = f"art_{art_id}_{idx}_slide.png"

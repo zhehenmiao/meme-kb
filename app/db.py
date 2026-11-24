@@ -102,6 +102,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 news_date TEXT NOT NULL,
                 is_selected INTEGER NOT NULL DEFAULT 0,
                 is_used INTEGER NOT NULL DEFAULT 0,
+                is_archived INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 UNIQUE(title, news_date)
@@ -150,6 +151,8 @@ def init_db(db_path: Optional[str] = None) -> None:
         news_cols = {r[1] for r in conn.execute("PRAGMA table_info(daily_news)").fetchall()}
         if "is_used" not in news_cols:
             conn.execute("ALTER TABLE daily_news ADD COLUMN is_used INTEGER NOT NULL DEFAULT 0")
+        if "is_archived" not in news_cols:
+            conn.execute("ALTER TABLE daily_news ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
@@ -439,10 +442,14 @@ def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
             "SELECT COUNT(*) FROM memes WHERE is_blocked = 0 AND is_pinned = 1"
         ).fetchone()[0]
         blocked = conn.execute("SELECT COUNT(*) FROM memes WHERE is_blocked = 1").fetchone()[0]
-        news_total = conn.execute("SELECT COUNT(*) FROM daily_news").fetchone()[0]
-        news_today = conn.execute("SELECT COUNT(*) FROM daily_news WHERE news_date = ?", (today,)).fetchone()[0]
-        articles_total = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+        news_total = conn.execute("SELECT COUNT(*) FROM daily_news WHERE is_archived = 0").fetchone()[0]
+        news_today = conn.execute(
+            "SELECT COUNT(*) FROM daily_news WHERE news_date = ? AND is_archived = 0", (today,)
+        ).fetchone()[0]
+        news_archived = conn.execute("SELECT COUNT(*) FROM daily_news WHERE is_archived = 1").fetchone()[0]
+        articles_total = conn.execute("SELECT COUNT(*) FROM articles WHERE status != 'archived'").fetchone()[0]
         articles_ready = conn.execute("SELECT COUNT(*) FROM articles WHERE status = 'ready'").fetchone()[0]
+        articles_archived = conn.execute("SELECT COUNT(*) FROM articles WHERE status = 'archived'").fetchone()[0]
         last_log = conn.execute(
             "SELECT created_at, status, summary FROM task_logs ORDER BY id DESC LIMIT 1"
         ).fetchone()
@@ -454,8 +461,10 @@ def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
             "blocked": blocked,
             "news_total": news_total,
             "news_today": news_today,
+            "news_archived": news_archived,
             "articles_total": articles_total,
             "articles_ready": articles_ready,
+            "articles_archived": articles_archived,
             "today": today,
             "last_task": dict(last_log) if last_log else None,
         }
@@ -525,12 +534,17 @@ def query_news(
     category: str = "",
     news_date: str = "",
     source_platform: str = "",
+    archived: Optional[bool] = False,
     limit: int = 50,
     offset: int = 0,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     where: List[str] = []
     params: List[Any] = []
+    if archived is False:
+        where.append("is_archived = 0")
+    elif archived is True:
+        where.append("is_archived = 1")
     if category:
         where.append("category = ?")
         params.append(category)
@@ -559,10 +573,92 @@ def query_news(
         dates = [
             r[0]
             for r in conn.execute(
-                "SELECT DISTINCT news_date FROM daily_news ORDER BY news_date DESC LIMIT 30"
+                "SELECT DISTINCT news_date FROM daily_news WHERE is_archived = 0 ORDER BY news_date DESC LIMIT 30"
             ).fetchall()
         ]
     return {"total": total, "items": [dict(r) for r in rows], "dates": dates}
+
+
+def get_recent_news_titles(days: int = 3, db_path: Optional[str] = None) -> List[str]:
+    """Return recent news titles from the past N days (including archived & used) for AI semantic dedup."""
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT title FROM daily_news
+            WHERE news_date >= date('now', 'localtime', ?)
+            ORDER BY id DESC
+            LIMIT 120
+            """,
+            (f"-{max(1, days)} days",),
+        ).fetchall()
+        return [r[0] for r in rows if r[0]]
+
+
+def archive_expired_content(keep_date: Optional[str] = None, db_path: Optional[str] = None) -> Dict[str, int]:
+    """Archive expired news (news_date < today) and published articles (status='published') into date archive."""
+    cutoff = keep_date or datetime.now().strftime("%Y-%m-%d")
+    ts = now_iso()
+    with get_conn(db_path) as conn:
+        c_news = conn.execute(
+            """
+            UPDATE daily_news
+            SET is_archived = 1, updated_at = ?
+            WHERE is_archived = 0 AND news_date < ?
+            """,
+            (ts, cutoff),
+        ).rowcount
+        c_art = conn.execute(
+            """
+            UPDATE articles
+            SET status = 'archived', updated_at = ?
+            WHERE status = 'published'
+            """,
+            (ts,),
+        ).rowcount
+    return {"archived_news": c_news, "archived_articles": c_art, "cutoff_date": cutoff}
+
+
+def list_archive_dates(limit: int = 60, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Return date buckets that contain archived news or archived/published articles."""
+    with get_conn(db_path) as conn:
+        news_counts = {
+            r[0]: r[1]
+            for r in conn.execute(
+                "SELECT news_date, COUNT(*) FROM daily_news WHERE is_archived = 1 GROUP BY news_date"
+            ).fetchall()
+        }
+        art_counts = {
+            r[0]: r[1]
+            for r in conn.execute(
+                "SELECT article_date, COUNT(*) FROM articles WHERE status IN ('archived', 'published') GROUP BY article_date"
+            ).fetchall()
+        }
+    all_dates = sorted(set(news_counts.keys()) | set(art_counts.keys()), reverse=True)[:limit]
+    return [
+        {
+            "date": d,
+            "news_count": news_counts.get(d, 0),
+            "articles_count": art_counts.get(d, 0),
+        }
+        for d in all_dates
+    ]
+
+
+def get_archive_by_date(target_date: str, db_path: Optional[str] = None) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        news_rows = conn.execute(
+            "SELECT * FROM daily_news WHERE news_date = ? AND is_archived = 1 ORDER BY heat_score DESC, id DESC",
+            (target_date,),
+        ).fetchall()
+        art_rows = conn.execute(
+            "SELECT * FROM articles WHERE article_date = ? AND status IN ('archived', 'published') ORDER BY id DESC",
+            (target_date,),
+        ).fetchall()
+    return {
+        "date": target_date,
+        "news": [dict(r) for r in news_rows],
+        "articles": [_article_row_to_dict(r) for r in art_rows],
+    }
 
 
 def get_news_by_ids(ids: List[int], db_path: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -675,6 +771,7 @@ def query_articles(
     status: str = "",
     platform: str = "",
     article_date: str = "",
+    include_archived: bool = False,
     limit: int = 30,
     offset: int = 0,
     db_path: Optional[str] = None,
@@ -684,6 +781,8 @@ def query_articles(
     if status:
         where.append("status = ?")
         params.append(status)
+    elif not include_archived:
+        where.append("status != 'archived'")
     if platform:
         where.append("platform = ?")
         params.append(platform)

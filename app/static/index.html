@@ -282,16 +282,38 @@
     }
     .img-thumb:hover { transform: scale(1.03); border-color: var(--ba-blue); }
 
-    /* 手机/公众号排版预览框 */
+    /* 手机/公众号/头条排版预览框（统一清晰黑体字族 + 兼容头条清爽 HTML 预览） */
     .preview-shell {
       background: #FFFFFF; border: 1.5px solid var(--ba-sky); border-radius: 18px;
-      padding: 22px 24px; max-height: 60vh; overflow-y: auto;
+      padding: 24px 26px; max-height: 60vh; overflow-y: auto;
       box-shadow: inset 0 1px 6px rgba(18, 138, 250, 0.05);
-      max-width: 560px; margin: 0 auto;
+      max-width: 580px; margin: 0 auto;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      color: var(--ba-navy);
+      -webkit-font-smoothing: antialiased;
     }
-    .preview-title { font-size: 20px; font-weight: 800; color: #1f2937; margin-bottom: 10px; line-height: 1.4; }
-    .preview-meta { font-size: 12px; color: #8c9bb0; margin-bottom: 16px; }
+    .preview-title { font-size: 21px; font-weight: 800; color: var(--ba-navy); margin-bottom: 8px; line-height: 1.45; }
+    .preview-meta { font-size: 12px; color: var(--ba-muted); margin-bottom: 16px; }
     .theme-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+
+    /* 给今日头条纯净语义 HTML 提供一致的预览样式（不污染实际导出的清爽 HTML） */
+    #previewHtmlBody {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      font-size: 15px; line-height: 1.85; color: var(--ba-navy);
+    }
+    #previewHtmlBody h2 {
+      font-size: 17px; font-weight: 800; color: var(--ba-navy);
+      margin: 22px 0 10px; padding-left: 10px; border-left: 4px solid var(--ba-blue); line-height: 1.45;
+    }
+    #previewHtmlBody p { margin: 0 0 14px; font-size: 15px; line-height: 1.85; }
+    #previewHtmlBody blockquote {
+      margin: 14px 0 18px; padding: 12px 15px;
+      background: var(--ba-pink-soft); border-left: 4px solid var(--ba-pink);
+      border-radius: 0 10px 10px 0; font-size: 14.5px; line-height: 1.8; color: var(--ba-navy);
+    }
+    #previewHtmlBody blockquote p { margin: 0; }
+    #previewHtmlBody ul { margin: 10px 0 14px; padding-left: 20px; }
+    #previewHtmlBody li { margin: 5px 0; line-height: 1.8; }
 
     .card-foot {
       margin-top: auto; padding-top: 10px; border-top: 1px solid #E3F2FF;
@@ -416,6 +438,9 @@
       </button>
       <button class="nav-tab" id="tabBtn-memes" onclick="switchTab('memes')">
         🔥 网络热梗库 <span class="tab-badge" id="tabBadgeMemes">0</span>
+      </button>
+      <button class="nav-tab" id="tabBtn-archive" onclick="switchTab('archive')">
+        📅 日期归档库 <span class="tab-badge" id="tabBadgeArchive">0</span>
       </button>
     </nav>
 
@@ -547,6 +572,34 @@
         <button id="loadMoreBtn" class="btn-primary" onclick="loadMoreMemes()">加载更多热梗</button>
       </div>
     </section>
+
+    <!-- ==================== TAB 4: DATE ARCHIVE ==================== -->
+    <section class="tab-panel" id="panel-archive">
+      <div class="panel">
+        <div class="panel-title">
+          <span>📅 日期归档库（自动收纳过期旧闻与已发布历史成稿）</span>
+          <button class="btn-primary btn-sm" onclick="triggerArchiveNow()">📦 立即归档过期新闻与已发文章</button>
+        </div>
+        <div class="tag-bar" id="archiveDateBar">
+          <span style="font-size:12px;color:var(--ba-muted)">暂无归档日期</span>
+        </div>
+      </div>
+
+      <div id="archiveDetailBox" style="display:none">
+        <div class="panel">
+          <div class="panel-title">
+            <span id="archiveArtTitle">📝 当日历史成稿</span>
+          </div>
+          <div id="archiveArticlesContainer" class="cards-grid"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">
+            <span id="archiveNewsTitle">📰 当日归档新闻</span>
+          </div>
+          <div id="archiveNewsContainer" class="cards-grid"></div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <!-- Login Modal -->
@@ -658,9 +711,10 @@
         <button class="btn-sm" onclick="closeModal('articleEditModal')">✕</button>
       </h2>
       <input type="hidden" id="artEditId" />
+      <input type="hidden" id="artEditPlatform" />
       <div class="form-group">
-        <label>文章主标题</label>
-        <input type="text" id="artEditTitle" />
+        <label>文章主标题 <span id="artEditTitleCount" style="font-weight:700;margin-left:6px"></span></label>
+        <input type="text" id="artEditTitle" oninput="updateEditTitleCounter()" />
       </div>
       <div class="form-group">
         <label>正文内容（可直接发布）</label>
@@ -725,28 +779,39 @@
         </div>
       </div>
       <div class="filter-row">
-        <div class="form-group" style="flex:1">
-          <label>每日自动采集时间（北京时间）</label>
-          <div style="display:flex;gap:8px;align-items:center">
-            <input type="number" id="cfgCronHour" min="0" max="23" value="9" style="width:85px" />
-            <span>:</span>
-            <input type="number" id="cfgCronMin" min="0" max="59" value="30" style="width:85px" />
+        <div class="form-group" style="flex:1.4">
+          <label>每日定时采集时间点（北京时间，可填多次，逗号分隔）</label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input type="text" id="cfgScrapeTimes" placeholder="08:30, 12:30, 18:30" />
+            <button type="button" class="btn-sm" onclick="document.getElementById('cfgScrapeTimes').value='08:30, 12:30, 18:30'" style="white-space:nowrap">一日3次</button>
+            <button type="button" class="btn-sm" onclick="document.getElementById('cfgScrapeTimes').value='09:00, 18:30'" style="white-space:nowrap">早晚2次</button>
           </div>
         </div>
-        <div class="form-group" style="flex:1.2">
+        <div class="form-group" style="flex:1">
           <label>公网映射域名（Cloudflare Tunnel）</label>
           <input type="text" id="cfgDomain" placeholder="meme.cgzhm.top" oninput="updateAiSnippet()" />
         </div>
       </div>
       <div class="form-group" style="background:var(--ba-blue-soft);padding:13px 14px;border-radius:14px;border:1px solid #CFE9FF">
         <div style="font-size:12px;font-weight:800;color:var(--ba-navy);margin-bottom:8px">
-          ⏰ 全自动每日流水线 & 出稿手机提醒（睡醒直接审稿/发帖）
+          ⏰ 全自动每日流水线 & 出稿手机提醒（支持多轮攒料 + 延迟出稿）
         </div>
-        <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px">
           <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
             <input type="checkbox" id="cfgAutoGen" style="accent-color:var(--ba-blue)" />
-            每日定时采集完成后，自动生成小红书 + 公众号 + 今日头条三篇文章（自动跳过已写过的旧闻）
+            每日定时采集完成后，自动生成小红书 + 公众号 + 今日头条三篇文章（严格只用当天新料 + 3天语义避重）
           </label>
+          <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding-left:20px">
+            <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px">
+              ⏳ 采集完隔
+              <input type="number" id="cfgDelayMin" min="0" max="120" value="5" style="width:72px;padding:4px 8px" />
+              分钟再自动生成文章
+            </label>
+            <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" id="cfgOnlyLastSlot" checked style="accent-color:var(--ba-blue)" />
+              仅在当天最后一轮采集后出稿（推荐：攒齐早中晚热点）
+            </label>
+          </div>
           <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
             <input type="checkbox" id="cfgAutoReady" style="accent-color:var(--ba-blue)" />
             自动生成的文章直接设为「🟢 待发布 Ready」（全自动无人值守给发布 Agent 拉取）
@@ -919,6 +984,9 @@
       pageSize: 48,
       news: [],
       articles: [],
+      archiveDates: [],
+      activeArchiveDate: '',
+      archiveArticles: [],
       pickedNewsIds: new Set(),
       pickedMemes: new Map(), // id -> term
       debounceMeme: null,
@@ -1018,10 +1086,11 @@
 
     function switchTab(tab) {
       state.activeTab = tab;
-      ['studio', 'news', 'memes'].forEach(t => {
+      ['studio', 'news', 'memes', 'archive'].forEach(t => {
         document.getElementById(`tabBtn-${t}`).classList.toggle('active', t === tab);
         document.getElementById(`panel-${t}`).classList.toggle('active', t === tab);
       });
+      if (tab === 'archive') loadArchiveDates();
     }
 
     // ---------- Meta & Stats ----------
@@ -1106,11 +1175,12 @@
       document.getElementById('statLlm').textContent = state.meta.llm_configured
         ? `✅ ${state.meta.llm_model}`
         : '⚠️ 未配 Key';
-      document.getElementById('statCron').textContent = `每日 ${(state.meta.cron_schedule || '').slice(0, 5)} 自动采集`;
+      document.getElementById('statCron').textContent = `定时: ${state.meta.scrape_times || '08:30, 12:30, 18:30'}`;
 
       document.getElementById('tabBadgeArticles').textContent = s.articles_total;
       document.getElementById('tabBadgeNews').textContent = s.news_total;
       document.getElementById('tabBadgeMemes').textContent = s.total;
+      document.getElementById('tabBadgeArchive').textContent = (s.news_archived || 0) + (s.articles_archived || 0);
     }
 
     // ---------- News & Studio Picker ----------
@@ -1381,8 +1451,12 @@
       openModal('lightboxModal');
     }
 
+    function findArticleById(id) {
+      return state.articles.find(x => x.id === id) || state.archiveArticles.find(x => x.id === id);
+    }
+
     function openLayoutPreview(id) {
-      const a = state.articles.find(x => x.id === id);
+      const a = findArticleById(id);
       if (!a) return;
       document.getElementById('previewArtId').value = a.id;
       renderLayoutPreviewContent(a);
@@ -1559,22 +1633,36 @@
     }
 
     function copyArticle(id) {
-      const a = state.articles.find(x => x.id === id);
+      const a = findArticleById(id);
       if (!a) return;
       const tagsStr = (a.tags || []).map(t => `#${t}`).join(' ');
       const txt = `${a.title}\n\n${a.content}${tagsStr ? '\n\n' + tagsStr : ''}`;
       navigator.clipboard.writeText(txt).then(() => showToast('已复制标题、正文与话题标签'));
     }
 
+    const PLATFORM_TITLE_LIMITS = { xiaohongshu: 20, wechat: 30, toutiao: 30 };
+
+    function updateEditTitleCounter() {
+      const plat = document.getElementById('artEditPlatform').value || 'xiaohongshu';
+      const maxLen = PLATFORM_TITLE_LIMITS[plat] || 30;
+      const curLen = (document.getElementById('artEditTitle').value || '').trim().length;
+      const el = document.getElementById('artEditTitleCount');
+      if (!el) return;
+      el.textContent = `（${curLen} / ${maxLen} 字）`;
+      el.style.color = curLen > maxLen ? '#D94F73' : 'var(--ba-blue)';
+    }
+
     function openArticleEdit(id) {
-      const a = state.articles.find(x => x.id === id);
+      const a = findArticleById(id);
       if (!a) return;
       document.getElementById('artEditId').value = a.id;
+      document.getElementById('artEditPlatform').value = a.platform || 'xiaohongshu';
       document.getElementById('artEditTitle').value = a.title;
       document.getElementById('artEditContent').value = a.content;
       document.getElementById('artEditTags').value = (a.tags || []).join(' ');
       document.getElementById('artEditStatus').value = a.status || 'draft';
       document.getElementById('artEditCover').value = a.cover_prompt || '';
+      updateEditTitleCounter();
       openModal('articleEditModal');
     }
 
@@ -1979,8 +2067,9 @@
           ? `（已配置：${s.llm_api_key_masked}）` : '（尚未配置）';
         document.getElementById('cfgBaseUrl').value = s.llm_base_url || 'https://api.deepseek.com';
         document.getElementById('cfgModel').value = s.llm_model || 'deepseek-chat';
-        document.getElementById('cfgCronHour').value = s.scrape_cron_hour ?? 9;
-        document.getElementById('cfgCronMin').value = s.scrape_cron_minute ?? 30;
+        document.getElementById('cfgScrapeTimes').value = s.scrape_times || '08:30, 12:30, 18:30';
+        document.getElementById('cfgDelayMin').value = s.auto_gen_delay_minutes ?? 5;
+        document.getElementById('cfgOnlyLastSlot').checked = s.auto_gen_only_last_slot !== false;
         document.getElementById('cfgDomain').value = s.public_domain || 'meme.cgzhm.top';
         document.getElementById('cfgApiKey').value = '';
         document.getElementById('cfgApiKeyHint').textContent = s.api_key_configured
@@ -2032,8 +2121,9 @@
         llm_base_url: document.getElementById('cfgBaseUrl').value.trim(),
         llm_model: document.getElementById('cfgModel').value.trim(),
         public_domain: document.getElementById('cfgDomain').value.trim(),
-        scrape_cron_hour: parseInt(document.getElementById('cfgCronHour').value || '9', 10),
-        scrape_cron_minute: parseInt(document.getElementById('cfgCronMin').value || '30', 10),
+        scrape_times: document.getElementById('cfgScrapeTimes').value.trim(),
+        auto_gen_delay_minutes: parseInt(document.getElementById('cfgDelayMin').value || '5', 10),
+        auto_gen_only_last_slot: document.getElementById('cfgOnlyLastSlot').checked,
       };
       const newKey = document.getElementById('cfgLlmKey').value.trim();
       if (newKey) payload.llm_api_key = newKey;
@@ -2119,6 +2209,100 @@ Authorization: Bearer <在「⚙️ 设置」中生成的 API_KEY>
    - 查今日新闻：GET https://${domain}/api/news?limit=20
    - 查热梗库：  GET https://${domain}/api/memes?q=关键词&limit=20`;
       openModal('agentApiModal');
+    }
+
+    // ---------- Date Archive Tab ----------
+
+    async function loadArchiveDates() {
+      try {
+        const res = await api('/api/archive/dates');
+        state.archiveDates = res.items || [];
+        renderArchiveDateBar();
+        if (state.archiveDates.length) {
+          const target = state.activeArchiveDate && state.archiveDates.some(d => d.date === state.activeArchiveDate)
+            ? state.activeArchiveDate
+            : state.archiveDates[0].date;
+          await selectArchiveDate(target);
+        } else {
+          document.getElementById('archiveDetailBox').style.display = 'none';
+        }
+      } catch (e) { showToast(e.message); }
+    }
+
+    function renderArchiveDateBar() {
+      const bar = document.getElementById('archiveDateBar');
+      if (!state.archiveDates.length) {
+        bar.innerHTML = '<span style="font-size:12px;color:var(--ba-muted)">暂无归档数据（过期新闻与已发布文章会在每日采集时自动按日期归档，也可点右上角按钮立即归档）</span>';
+        return;
+      }
+      bar.innerHTML = state.archiveDates.map(d => `
+        <span class="tag-pill ${state.activeArchiveDate === d.date ? 'active' : ''}" onclick="selectArchiveDate('${d.date}')">
+          📅 ${escapeHtml(d.date)}（新闻 ${d.news_count} · 文章 ${d.articles_count}）
+        </span>
+      `).join('');
+    }
+
+    async function selectArchiveDate(targetDate) {
+      state.activeArchiveDate = targetDate;
+      renderArchiveDateBar();
+      try {
+        const data = await api(`/api/archive/${targetDate}`);
+        state.archiveArticles = data.articles || [];
+        const newsList = data.news || [];
+        document.getElementById('archiveDetailBox').style.display = 'block';
+        document.getElementById('archiveArtTitle').textContent = `📝 ${targetDate} 历史成稿（${state.archiveArticles.length} 篇）`;
+        document.getElementById('archiveNewsTitle').textContent = `📰 ${targetDate} 归档新闻（${newsList.length} 条）`;
+
+        const artBox = document.getElementById('archiveArticlesContainer');
+        artBox.innerHTML = state.archiveArticles.length
+          ? state.archiveArticles.map(a => `
+              <article class="card">
+                <div class="card-head">
+                  <div class="card-title">${escapeHtml(a.title)}</div>
+                  <div class="badges">
+                    <span class="badge badge-published">${a.status === 'archived' ? '📦 已归档' : '✅ 已发布'}</span>
+                    <span class="badge badge-classic">${escapeHtml(PLATFORM_LABELS[a.platform] || a.platform)}</span>
+                  </div>
+                </div>
+                <div class="article-preview">${escapeHtml(a.content)}</div>
+                <div class="card-foot">
+                  <div class="card-meta">ID #${a.id} · ${escapeHtml(a.article_date)} ${a.published_url ? `· <a href="${escapeHtml(a.published_url)}" target="_blank" style="color:var(--ba-blue)">原帖↗</a>` : ''}</div>
+                  <div class="card-ops">
+                    <button class="btn-sm btn-primary" onclick="openLayoutPreview(${a.id})">📱 排版预览</button>
+                    <button class="btn-sm" onclick="copyArticle(${a.id})">复制纯文</button>
+                  </div>
+                </div>
+              </article>`).join('')
+          : '<div class="empty-state" style="grid-column:1/-1">该日期暂无已发布/已归档文章。</div>';
+
+        const newsBox = document.getElementById('archiveNewsContainer');
+        newsBox.innerHTML = newsList.length
+          ? newsList.map(n => `
+              <article class="card">
+                <div class="card-head">
+                  <div class="card-title">${escapeHtml(n.title)}</div>
+                  <div class="badges">
+                    ${n.is_used ? '<span class="badge" style="background:#EEF2F6;color:#64748B">已入稿</span>' : ''}
+                    <span class="badge badge-classic">${escapeHtml(n.category)}</span>
+                  </div>
+                </div>
+                ${n.summary ? `<div class="card-meaning">${escapeHtml(n.summary)}</div>` : ''}
+                ${n.angle ? `<div class="card-dialogue"><span>网感视角</span>${escapeHtml(n.angle)}</div>` : ''}
+                <div class="card-foot">
+                  <div class="card-meta">${escapeHtml(n.source_platform)} · ${escapeHtml(n.news_date)}</div>
+                </div>
+              </article>`).join('')
+          : '<div class="empty-state" style="grid-column:1/-1">该日期暂无归档新闻。</div>';
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function triggerArchiveNow() {
+      try {
+        const res = await api('/api/archive/run', { method: 'POST' });
+        showToast(res.summary || '归档完成');
+        await refreshAll();
+        await loadArchiveDates();
+      } catch (e) { showToast(e.message); }
     }
 
     async function openLogsModal() {

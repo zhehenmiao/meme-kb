@@ -112,19 +112,30 @@ TARGET_PLATFORMS = [
     {
         "id": "xiaohongshu",
         "name": "小红书",
-        "desc": "吃瓜、饭圈、火热八卦与生活热事（自动避开硬核科技）",
+        "max_title_len": 20,
+        "desc": "吃瓜、饭圈、火热八卦与生活热事（标题≤20字，自动避开硬核科技）",
     },
     {
         "id": "wechat",
         "name": "公众号",
-        "desc": "AI 科技前沿 + 重磅热新闻（如黄仁勋/大厂大事件）深度锐评",
+        "max_title_len": 30,
+        "desc": "AI 科技前沿 + 重磅热新闻深度锐评（标题≤30字，封面 2.35:1）",
     },
     {
         "id": "toutiao",
         "name": "今日头条",
-        "desc": "全板块各取精华，一站看懂今日全网大事",
+        "max_title_len": 30,
+        "desc": "全板块各取精华，一站看懂今日全网大事（标题≤30字）",
     },
 ]
+
+PLATFORM_TITLE_LIMITS = {
+    "xiaohongshu": 20,
+    "wechat": 30,
+    "toutiao": 30,
+}
+
+AI_DISCLAIMER_TEXT = "声明：本文内容及配图由 AI 辅助生成，仅供资讯参考与冲浪娱乐。"
 
 # Smart editorial routing rules per platform
 PLATFORM_NEWS_RULES = {

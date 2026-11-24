@@ -31,16 +31,20 @@ from app.config import (
 )
 from app.db import (
     add_task_log,
+    archive_expired_content,
     create_article,
     delete_article,
     delete_meme,
     delete_news,
     get_all_app_settings,
+    get_archive_by_date,
     get_article,
     get_meme,
     get_news_by_ids,
+    get_recent_news_titles,
     get_stats,
     init_db,
+    list_archive_dates,
     list_task_logs,
     mark_news_used,
     now_iso,
@@ -70,8 +74,12 @@ from app.importer import (
     import_custom_items,
 )
 from app.scheduler import (
-    get_runtime_cron_time,
-    reschedule_daily_scrape,
+    SHANGHAI_TZ,
+    format_scrape_times,
+    get_runtime_delay_minutes,
+    get_runtime_scrape_times,
+    parse_scrape_times,
+    reschedule_all_scrape_jobs,
     run_daily_scrape_pipeline,
     start_scheduler,
     stop_scheduler,
@@ -365,6 +373,9 @@ class SettingsUpdateReq(BaseModel):
     public_domain: Optional[str] = None
     scrape_cron_hour: Optional[int] = Field(default=None, ge=0, le=23)
     scrape_cron_minute: Optional[int] = Field(default=None, ge=0, le=59)
+    scrape_times: Optional[str] = None
+    auto_gen_delay_minutes: Optional[int] = Field(default=None, ge=0, le=120)
+    auto_gen_only_last_slot: Optional[bool] = None
     enabled_platforms: Optional[List[str]] = None
     auto_generate_daily: Optional[bool] = None
     auto_ready_daily: Optional[bool] = None
@@ -406,7 +417,7 @@ def login(req: LoginReq):
 @app.get("/api/meta")
 def meta():
     llm_cfg = get_runtime_llm_config()
-    hour, minute = get_runtime_cron_time()
+    times = get_runtime_scrape_times()
     enabled = get_enabled_platforms()
     return {
         "scene_tags": SCENE_TAGS,
@@ -421,7 +432,8 @@ def meta():
         "auth_required": bool(settings.ADMIN_PASSWORD),
         "llm_configured": bool(llm_cfg["api_key"]),
         "llm_model": llm_cfg["model"],
-        "cron_schedule": f"{hour:02d}:{minute:02d} (Asia/Shanghai)",
+        "scrape_times": format_scrape_times(times),
+        "cron_schedule": f"{format_scrape_times(times)} (Asia/Shanghai)",
     }
 
 
@@ -439,7 +451,8 @@ def read_settings():
     llm_cfg = get_runtime_llm_config()
     img_cfg = get_runtime_image_config()
     api_key = _get_runtime_api_key()
-    hour, minute = get_runtime_cron_time()
+    times = get_runtime_scrape_times()
+    first_h, first_m = times[0]
     return {
         "llm_configured": bool(llm_cfg["api_key"]),
         "llm_api_key_masked": _mask_secret(llm_cfg["api_key"]),
@@ -452,8 +465,11 @@ def read_settings():
         "api_key_configured": bool(api_key),
         "api_key_masked": _mask_secret(api_key),
         "public_domain": saved.get("public_domain") or "meme.cgzhm.top",
-        "scrape_cron_hour": hour,
-        "scrape_cron_minute": minute,
+        "scrape_cron_hour": first_h,
+        "scrape_cron_minute": first_m,
+        "scrape_times": format_scrape_times(times),
+        "auto_gen_delay_minutes": get_runtime_delay_minutes(),
+        "auto_gen_only_last_slot": saved.get("auto_gen_only_last_slot", "true") != "false",
         "enabled_platforms": get_enabled_platforms(),
         "auto_generate_daily": saved.get("auto_generate_daily") == "true",
         "auto_ready_daily": saved.get("auto_ready_daily") == "true",
@@ -480,10 +496,21 @@ def update_settings(req: SettingsUpdateReq):
         updates["api_key"] = req.api_key.strip()
     if req.public_domain is not None and req.public_domain.strip():
         updates["public_domain"] = req.public_domain.strip()
-    if req.scrape_cron_hour is not None:
-        updates["scrape_cron_hour"] = str(req.scrape_cron_hour)
-    if req.scrape_cron_minute is not None:
-        updates["scrape_cron_minute"] = str(req.scrape_cron_minute)
+    if req.scrape_times is not None and req.scrape_times.strip():
+        parsed = parse_scrape_times(req.scrape_times)
+        if not parsed:
+            raise HTTPException(status_code=400, detail="定时采集时间格式无效，请使用如 08:30, 12:30, 18:30")
+        updates["scrape_times"] = format_scrape_times(parsed)
+    elif req.scrape_cron_hour is not None or req.scrape_cron_minute is not None:
+        h = req.scrape_cron_hour if req.scrape_cron_hour is not None else settings.SCRAPE_CRON_HOUR
+        m = req.scrape_cron_minute if req.scrape_cron_minute is not None else settings.SCRAPE_CRON_MINUTE
+        updates["scrape_cron_hour"] = str(h)
+        updates["scrape_cron_minute"] = str(m)
+        updates["scrape_times"] = f"{h:02d}:{m:02d}"
+    if req.auto_gen_delay_minutes is not None:
+        updates["auto_gen_delay_minutes"] = str(req.auto_gen_delay_minutes)
+    if req.auto_gen_only_last_slot is not None:
+        updates["auto_gen_only_last_slot"] = "true" if req.auto_gen_only_last_slot else "false"
     if req.enabled_platforms is not None:
         valid = [p for p in req.enabled_platforms if p in PLATFORM_MAP]
         if valid:
@@ -497,9 +524,8 @@ def update_settings(req: SettingsUpdateReq):
 
     if updates:
         set_app_settings(updates)
-        if "scrape_cron_hour" in updates or "scrape_cron_minute" in updates:
-            hour, minute = get_runtime_cron_time()
-            reschedule_daily_scrape(hour, minute)
+        if any(k in updates for k in ("scrape_times", "scrape_cron_hour", "scrape_cron_minute")):
+            reschedule_all_scrape_jobs()
 
     return {"ok": True, "settings": read_settings()}
 
@@ -546,13 +572,22 @@ def list_news(
     )
 
 
+def _get_today_or_recent_unarchived_news(limit: int = 50) -> List[Dict[str, Any]]:
+    """Strict date isolation: prefer ONLY today's unarchived news; only fall back if today has none."""
+    today = datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    today_items = query_news(news_date=today, archived=False, limit=limit)["items"]
+    if today_items:
+        return today_items
+    return query_news(archived=False, limit=limit)["items"]
+
+
 @app.get("/api/news/smart-pick", dependencies=[Depends(verify_read_auth)])
 def smart_pick_news(
     platform: str = Query(default="xiaohongshu", description="xiaohongshu / wechat / toutiao"),
     limit: int = Query(default=6, ge=1, le=15),
 ):
-    all_recent = query_news(limit=40)["items"]
-    picked = select_news_for_platform(all_recent, platform=platform, limit=limit)
+    candidates = _get_today_or_recent_unarchived_news(limit=50)
+    picked = select_news_for_platform(candidates, platform=platform, limit=limit, prefer_unused=True)
     return {"platform": platform, "items": picked, "ids": [n["id"] for n in picked]}
 
 
@@ -584,7 +619,8 @@ def ingest_remote_topics(req: IngestTopicsReq, background_tasks: BackgroundTasks
             try:
                 from app.extractor import extract_news_from_topics
 
-                news_items = extract_news_from_topics(raw_topics, news_date=today)
+                recent_titles = get_recent_news_titles(days=3)
+                news_items = extract_news_from_topics(raw_topics, news_date=today, recent_titles=recent_titles)
                 for n in news_items:
                     _, is_new = upsert_news(n)
                     if is_new:
@@ -714,8 +750,8 @@ def generate_article_job(req: ArticleGenerateReq, background_tasks: BackgroundTa
     def _job() -> Dict[str, Any]:
         news_items = get_news_by_ids(req.news_ids) if req.news_ids else []
         if not news_items and not req.meme_ids:
-            all_recent = query_news(limit=40)["items"]
-            news_items = select_news_for_platform(all_recent, platform=req.platform, limit=6)
+            candidates = _get_today_or_recent_unarchived_news(limit=50)
+            news_items = select_news_for_platform(candidates, platform=req.platform, limit=6, prefer_unused=True)
 
         selected_memes = _build_meme_pool(req.meme_ids, req.auto_mix_meme_kb)
 
@@ -756,7 +792,7 @@ def generate_all_platforms_job(req: ArticleGenerateAllReq, background_tasks: Bac
     """One-click batch generation for Xiaohongshu (gossip/fandom) + WeChat (AI/tech+hot) + Toutiao (all essence)."""
 
     def _job() -> Dict[str, Any]:
-        all_recent = query_news(limit=40)["items"]
+        all_recent = _get_today_or_recent_unarchived_news(limit=50)
         selected_memes = _build_meme_pool(req.meme_ids, req.auto_mix_meme_kb)
         created_articles: List[Dict[str, Any]] = []
         errors: List[str] = []
@@ -929,6 +965,31 @@ def remove_article(article_id: int):
     if not delete_article(article_id):
         raise HTTPException(status_code=404, detail="未找到该文章")
     return {"ok": True}
+
+
+# ---------- Date Archive Routes ----------
+
+
+@app.get("/api/archive/dates", dependencies=[Depends(verify_read_auth)])
+def get_archive_dates(limit: int = Query(default=60, ge=1, le=365)):
+    return {"items": list_archive_dates(limit=limit)}
+
+
+@app.get("/api/archive/{target_date}", dependencies=[Depends(verify_read_auth)])
+def get_archive_for_date(target_date: str):
+    data = get_archive_by_date(target_date)
+    data["articles"] = [_ensure_article_html(a) for a in data["articles"]]
+    return data
+
+
+@app.post("/api/archive/run", dependencies=[Depends(verify_admin_auth)])
+def trigger_archive_now():
+    """Manually archive expired news (before today) and published articles into the Date Archive."""
+    today = datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    res = archive_expired_content(keep_date=today)
+    summary = f"归档完成：已归档过期新闻 {res['archived_news']} 条、已发布文章 {res['archived_articles']} 篇"
+    add_task_log("archive_run", "success", summary)
+    return {"ok": True, "summary": summary, **res}
 
 
 # ---------- Meme Library Routes ----------

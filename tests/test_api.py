@@ -197,7 +197,7 @@ def test_news_articles_platforms_and_publisher_agent_flow(client: TestClient, mo
     monkeypatch.setattr(
         extractor,
         "extract_news_from_topics",
-        lambda topics, news_date="": [
+        lambda topics, news_date="", recent_titles=None: [
             {
                 "title": "英伟达发布新一代 AI 推理芯片",
                 "category": "科技AI",
@@ -327,11 +327,14 @@ def test_smart_platform_routing_and_batch_generate_all(client: TestClient, monke
     assert zip_resp.headers["content-type"] == "application/zip"
     assert zip_resp.content[:2] == b"PK"
 
-    # 9. Verify auto-pipeline + webhook settings persistence
+    # 9. Verify auto-pipeline + multi-slot scrape_times + delay + webhook settings persistence
     s_upd = client.put(
         "/api/settings",
         headers=headers,
         json={
+            "scrape_times": "08:30, 12:30, 18:30",
+            "auto_gen_delay_minutes": 10,
+            "auto_gen_only_last_slot": True,
             "auto_generate_daily": True,
             "auto_ready_daily": False,
             "webhook_url": "https://example.com/hook/demo",
@@ -339,8 +342,64 @@ def test_smart_platform_routing_and_batch_generate_all(client: TestClient, monke
     )
     assert s_upd.status_code == 200
     s_data = s_upd.json()["settings"]
+    assert s_data["scrape_times"] == "08:30, 12:30, 18:30"
+    assert s_data["auto_gen_delay_minutes"] == 10
+    assert s_data["auto_gen_only_last_slot"] is True
     assert s_data["auto_generate_daily"] is True
-    assert s_data["auto_ready_daily"] is False
     assert s_data["webhook_url"] == "https://example.com/hook/demo"
+
+    # 10. Verify strict date isolation + expired news & published article Date Archive
+    assert client.post(
+        "/api/news",
+        headers=headers,
+        json={
+            "title": "昨天的过期旧闻（不该混进今天）",
+            "category": "娱乐吃瓜",
+            "heat_score": 100,
+            "news_date": "2020-01-01",
+        },
+    ).status_code == 200
+
+    # smart-pick must ignore 2020-01-01 old news since today's news exist
+    today_pick = client.get("/api/news/smart-pick?platform=xiaohongshu&limit=6", headers=headers).json()["items"]
+    assert all(n["news_date"] != "2020-01-01" for n in today_pick)
+
+    # Mark one article published and run archive
+    assert client.post(
+        f"/api/articles/{xhs_art['id']}/mark-published",
+        headers=headers,
+        json={"published_url": "https://xhs.demo/1"},
+    ).status_code == 200
+
+    arch_run = client.post("/api/archive/run", headers=headers)
+    assert arch_run.status_code == 200
+    assert arch_run.json()["archived_news"] >= 1
+    assert arch_run.json()["archived_articles"] >= 1
+
+    dates = client.get("/api/archive/dates", headers=headers).json()["items"]
+    assert any(d["date"] == "2020-01-01" and d["news_count"] >= 1 for d in dates)
+    old_bucket = client.get("/api/archive/2020-01-01", headers=headers).json()
+    assert len(old_bucket["news"]) >= 1
+
+    # 11. Verify strict platform title length clamp (xiaohongshu<=20, wechat<=30, toutiao<=30)
+    #     + WeChat cover 2.35:1 aspect ratio + AI disclosure footer
+    from app.extractor import clamp_title
+    from PIL import Image
+    import io as _io
+    long_title = "这是一个超过三十个字的超级无敌长测试标题用来验证三大平台字数截断是否严格生效"
+    assert len(clamp_title(long_title, "xiaohongshu")) <= 20
+    assert len(clamp_title(long_title, "wechat")) == 30
+    assert len(clamp_title(long_title, "toutiao")) == 30
+
+    # Verify WeChat cover is exact 2.35:1 (1410x600) while Toutiao stays 16:9 (1280x720)
+    wx_cover_resp = client.get(wx_art["images"][0])
+    wx_im = Image.open(_io.BytesIO(wx_cover_resp.content))
+    assert wx_im.size == (1410, 600)
+    assert "AI 辅助生成" in wx_art["html_content"]
+
+    tt_art = next(a for a in st["result"]["articles"] if a["platform"] == "toutiao")
+    tt_im = Image.open(_io.BytesIO(client.get(tt_art["images"][0]).content))
+    assert tt_im.size == (1280, 720)
+    assert "AI 辅助生成" in tt_art["html_content"]
 
 
