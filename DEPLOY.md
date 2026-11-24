@@ -155,7 +155,27 @@ server {
 
 ---
 
-## 5. 数据备份与升级
+## 5. 海外服务器协同抓取（可选，解决国内服务器无法直连海外科技站）
+
+如果主服务器在国内，无法直连 Hacker News / TechCrunch / The Verge / Product Hunt / Hugging Face：
+
+1. 在主服务器网页的 **「📡 采集平台」** 中，取消勾选「海外科技AI」分组，让主服务器只负责抓国内热搜和热梗。
+2. 将仓库中的单文件脚本 **`scripts/overseas_worker.py`** 复制到你的**海外 Linux 服务器**（**纯 Python 3 标准库实现，零第三方依赖，无需 `pip install`**）。
+3. 在海外服务器测试运行一次：
+   ```bash
+   python3 overseas_worker.py \
+     --target https://meme.cgzhm.top \
+     --api-key <主服务器「⚙️ 设置」里生成的 API_KEY>
+   ```
+   主服务器收到海外线索后，会自动在后台调用 DeepSeek 翻译汉化并入库到「📰 每日新闻池」（可在网页日志中看到 `[remote_ingest]` 记录）。
+4. 在海外服务器配置 `crontab -e` 每天定时推送（例如每天北京时间 09:20，即 UTC 01:20）：
+   ```cron
+   20 1 * * * /usr/bin/python3 /opt/overseas_worker.py --target https://meme.cgzhm.top --api-key <你的API_KEY> >> /var/log/overseas_worker.log 2>&1
+   ```
+
+---
+
+## 6. 数据备份与升级
 
 * **备份**：所有数据都在 `./data/meme_kb.db` 单文件中，定期复制该文件即可完成全量备份。
 * **升级代码**：替换 `app/` 目录后执行 `docker compose up -d --build`，`./data` 挂载卷数据不会丢失。

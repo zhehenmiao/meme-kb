@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 漫剧热梗知识库 · Meme KB</title>
+  <title>每日热梗 & 新闻 · 社媒内容工作台</title>
   <style>
     :root {
       /* 碧蓝档案 Blue Archive 配色体系 */
@@ -21,6 +21,8 @@
       --ba-yellow: #FFC93F;      /* 活力黄 · 警示点缀 */
       --ba-yellow-soft: #FFF9E6;
       --ba-blue-soft: #F2F9FF;
+      --ba-green: #16A34A;
+      --ba-green-soft: #ECFDF3;
       --radius: 16px;
       --shadow-sm: 0 4px 14px rgba(18, 138, 250, 0.06);
       --shadow-md: 0 8px 24px rgba(18, 138, 250, 0.11);
@@ -29,16 +31,15 @@
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
       background-color: var(--ba-bg);
-      /* 切面玻璃般清透的天空底纹 */
       background-image:
-        linear-gradient(125deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0) 42%),
+        linear-gradient(125deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0) 42%),
         linear-gradient(305deg, rgba(159, 216, 255, 0.28) 0%, rgba(234, 246, 255, 0) 48%);
       background-attachment: fixed;
       color: var(--ba-navy);
       line-height: 1.6;
       min-height: 100vh;
     }
-    .container { max-width: 1260px; margin: 0 auto; padding: 24px 24px 68px; }
+    .container { max-width: 1280px; margin: 0 auto; padding: 22px 24px 72px; }
 
     /* 顶部碧蓝主视觉横幅 */
     header {
@@ -48,7 +49,7 @@
       padding: 22px 26px;
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 16px;
-      margin-bottom: 22px;
+      margin-bottom: 20px;
       box-shadow: 0 10px 28px rgba(18, 138, 250, 0.22);
       position: relative;
       overflow: hidden;
@@ -56,7 +57,7 @@
     header::after {
       content: "";
       position: absolute;
-      top: -40%; right: -6%;
+      top: -40%; right: -5%;
       width: 320px; height: 260px;
       background: rgba(255, 255, 255, 0.14);
       transform: rotate(-18deg);
@@ -64,14 +65,14 @@
       pointer-events: none;
     }
     .brand { position: relative; z-index: 1; }
-    .brand h1 { font-size: 23px; font-weight: 800; letter-spacing: 0.3px; display: flex; align-items: center; gap: 10px; color: #fff; }
-    .brand p { font-size: 13px; color: rgba(255, 255, 255, 0.9); margin-top: 4px; }
-    .header-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; position: relative; z-index: 1; }
+    .brand h1 { font-size: 22px; font-weight: 800; letter-spacing: 0.3px; display: flex; align-items: center; gap: 10px; color: #fff; }
+    .brand p { font-size: 13px; color: rgba(255, 255, 255, 0.92); margin-top: 4px; }
+    .header-actions { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; position: relative; z-index: 1; }
 
-    /* 按钮：白底天空蓝描边为主，仅关键操作用主蓝/点缀色 */
+    /* 按钮 */
     button, .btn {
       background: var(--ba-white); color: var(--ba-navy); border: 1.5px solid var(--ba-sky);
-      padding: 8px 15px; border-radius: 11px; font-size: 13px; font-weight: 600;
+      padding: 8px 14px; border-radius: 11px; font-size: 13px; font-weight: 600;
       cursor: pointer; transition: all 0.16s ease; display: inline-flex; align-items: center; gap: 6px;
     }
     button:hover { border-color: var(--ba-blue); color: var(--ba-blue); background: var(--ba-blue-soft); transform: translateY(-1px); }
@@ -83,51 +84,77 @@
     }
     .btn-primary:hover { background: var(--ba-blue-hover); border-color: var(--ba-blue-hover); color: #fff; }
 
-    /* Header 内按钮微调：清透白底 + 关键按钮高辨识 */
     header button {
-      background: rgba(255, 255, 255, 0.94); border-color: rgba(255, 255, 255, 0.95); color: var(--ba-navy);
+      background: rgba(255, 255, 255, 0.94); border-color: rgba(255, 255, 255, 0.96); color: var(--ba-navy);
       box-shadow: 0 3px 10px rgba(13, 86, 166, 0.12);
     }
     header button:hover { background: #fff; color: var(--ba-blue); border-color: #fff; }
-    header .btn-primary {
-      background: var(--ba-white); color: var(--ba-blue); border-color: #fff;
-      font-weight: 700;
-    }
-    header .btn-primary:hover { background: #F4FAFF; color: var(--ba-blue-hover); }
 
-    /* 桃桃粉点缀按钮：仅用于抓热榜/一键全量 */
     .btn-hot {
       background: var(--ba-pink); border-color: var(--ba-pink); color: #fff;
       box-shadow: 0 4px 12px rgba(255, 143, 171, 0.34);
     }
     .btn-hot:hover { background: #F57898; border-color: #F57898; color: #fff; }
-    header .btn-hot {
-      background: var(--ba-pink); border-color: rgba(255, 255, 255, 0.7); color: #fff;
-    }
-    header .btn-hot:hover { background: #F57898; color: #fff; border-color: #fff; }
+    header .btn-hot { background: var(--ba-pink); border-color: rgba(255, 255, 255, 0.75); color: #fff; }
+    header .btn-hot:hover { background: #F57898; border-color: #fff; color: #fff; }
+
+    .btn-ready { background: var(--ba-green-soft); border-color: #86EFAC; color: #15803D; }
+    .btn-ready:hover { background: #DCFCE7; border-color: #22C55E; color: #166534; }
 
     .btn-danger { color: #D95375; border-color: #FFD1DC; background: var(--ba-pink-soft); }
     .btn-danger:hover { background: #FFE0E9; border-color: var(--ba-pink); color: #C23B5D; }
     .btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 8px; border-width: 1px; }
+    .btn-selected { background: var(--ba-blue); border-color: var(--ba-blue); color: #fff; }
+    .btn-selected:hover { background: var(--ba-blue-hover); color: #fff; }
 
-    /* 统计卡片：纯白面板 + 天空蓝描边 + 留白 */
+    /* 统计栏 */
     .stats-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
-      gap: 14px; margin-bottom: 20px;
+      gap: 13px; margin-bottom: 18px;
     }
     .stat-card {
       background: var(--ba-white); border: 1.5px solid var(--ba-sky); border-radius: var(--radius);
-      padding: 16px 18px; box-shadow: var(--shadow-sm);
+      padding: 15px 17px; box-shadow: var(--shadow-sm);
     }
+    .stat-card.clickable { cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
+    .stat-card.clickable:hover { border-color: var(--ba-blue); transform: translateY(-1px); }
     .stat-label { font-size: 12px; color: var(--ba-muted); font-weight: 600; }
-    .stat-val { font-size: 26px; font-weight: 800; margin-top: 4px; color: var(--ba-navy); }
-    .stat-sub { font-size: 11px; color: var(--ba-muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat-val { font-size: 25px; font-weight: 800; margin-top: 3px; color: var(--ba-navy); }
+    .stat-sub { font-size: 11px; color: var(--ba-muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-    /* 筛选面板 */
-    .filters {
+    /* 主导航 Tabs */
+    .nav-tabs {
+      display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px;
+      background: var(--ba-white); border: 1.5px solid var(--ba-sky); border-radius: 15px;
+      padding: 7px; box-shadow: var(--shadow-sm);
+    }
+    .nav-tab {
+      flex: 1; min-width: 170px; justify-content: center;
+      background: transparent; border: 1.5px solid transparent; color: var(--ba-muted);
+      padding: 10px 16px; border-radius: 11px; font-size: 14px; font-weight: 700;
+    }
+    .nav-tab:hover { background: var(--ba-blue-soft); color: var(--ba-blue); border-color: transparent; transform: none; }
+    .nav-tab.active {
+      background: var(--ba-blue); color: #fff; border-color: var(--ba-blue);
+      box-shadow: 0 4px 12px rgba(18, 138, 250, 0.22);
+    }
+    .tab-badge {
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      background: rgba(18, 138, 250, 0.12); color: var(--ba-blue);
+    }
+    .nav-tab.active .tab-badge { background: rgba(255, 255, 255, 0.25); color: #fff; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* 通用面板 & 表单 */
+    .panel {
       background: var(--ba-white); border: 1.5px solid var(--ba-sky); border-radius: var(--radius);
-      padding: 16px 18px; margin-bottom: 22px; display: flex; flex-direction: column; gap: 14px;
-      box-shadow: var(--shadow-sm);
+      padding: 18px 20px; margin-bottom: 20px; box-shadow: var(--shadow-sm);
+    }
+    .panel-title {
+      font-size: 16px; font-weight: 800; color: var(--ba-navy);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1.5px solid #E8F5FF;
     }
     .filter-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
     input[type="text"], input[type="password"], input[type="number"], select, textarea {
@@ -136,7 +163,10 @@
       transition: border-color 0.15s, background 0.15s;
     }
     input::placeholder, textarea::placeholder { color: #8BA0BE; }
-    input:focus, select:focus, textarea:focus { border-color: var(--ba-blue); background: var(--ba-white); box-shadow: 0 0 0 3px rgba(79, 179, 255, 0.18); }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--ba-blue); background: var(--ba-white);
+      box-shadow: 0 0 0 3px rgba(79, 179, 255, 0.18);
+    }
     .search-input { flex: 1; min-width: 220px; }
 
     .tag-bar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
@@ -147,52 +177,78 @@
     }
     .tag-pill:hover { color: var(--ba-blue); border-color: var(--ba-bright); background: #E4F3FF; }
     .tag-pill.active {
-      background: var(--ba-blue); color: var(--ba-white); border-color: var(--ba-blue);
+      background: var(--ba-blue); color: #fff; border-color: var(--ba-blue);
       box-shadow: 0 3px 10px rgba(18, 138, 250, 0.22);
     }
 
-    /* 热梗卡片网格 */
+    /* 工作台双栏 */
+    .studio-grid {
+      display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-bottom: 22px;
+    }
+    @media (max-width: 960px) { .studio-grid { grid-template-columns: 1fr; } }
+
+    .pick-list {
+      max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px;
+    }
+    .pick-item {
+      display: flex; align-items: flex-start; gap: 10px;
+      padding: 10px 12px; border-radius: 12px; border: 1.5px solid #D9EFFF; background: var(--ba-blue-soft);
+      cursor: pointer; transition: all 0.14s;
+    }
+    .pick-item:hover { border-color: var(--ba-bright); background: #E9F6FF; }
+    .pick-item.checked { border-color: var(--ba-blue); background: #E5F3FF; }
+    .pick-item input { margin-top: 3px; accent-color: var(--ba-blue); width: 15px; height: 15px; flex-shrink: 0; }
+    .pick-title { font-size: 13px; font-weight: 700; color: var(--ba-navy); }
+    .pick-sub { font-size: 12px; color: var(--ba-muted); margin-top: 2px; }
+
+    .selected-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .selected-chip {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600;
+      padding: 3px 10px; border-radius: 999px; background: var(--ba-pink-soft); color: #C94469; border: 1px solid #FFCBD8;
+    }
+    .selected-chip button {
+      border: none; background: transparent; padding: 0 2px; color: #C94469; font-size: 13px;
+    }
+    .selected-chip button:hover { transform: none; background: transparent; }
+
+    /* 卡片网格 */
     .cards-grid {
       display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-      gap: 16px;
+      gap: 15px;
     }
     .card {
       background: var(--ba-white); border: 1.5px solid var(--ba-sky); border-radius: var(--radius);
-      padding: 18px; display: flex; flex-direction: column; gap: 11px;
+      padding: 18px; display: flex; flex-direction: column; gap: 10px;
       box-shadow: var(--shadow-sm);
       transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
     }
     .card:hover { border-color: var(--ba-bright); box-shadow: var(--shadow-md); transform: translateY(-2px); }
-    /* 置顶卡片：活力黄极轻点缀 */
-    .card.pinned {
-      border-color: var(--ba-yellow);
-      box-shadow: 0 5px 18px rgba(255, 201, 63, 0.18);
-    }
+    .card.pinned { border-color: var(--ba-yellow); box-shadow: 0 5px 18px rgba(255, 201, 63, 0.18); }
     .card.blocked { opacity: 0.62; border-style: dashed; background: #F8FBFF; }
+    .card.ready-card { border-color: #86EFAC; box-shadow: 0 5px 16px rgba(22, 163, 74, 0.10); }
 
     .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .card-title { font-size: 17px; font-weight: 800; color: var(--ba-navy); word-break: break-word; }
-    .badges { display: flex; gap: 6px; flex-shrink: 0; align-items: center; flex-wrap: wrap; }
-    .badge {
-      font-size: 11px; padding: 3px 9px; border-radius: 999px; font-weight: 700;
-    }
+    .card-title { font-size: 16px; font-weight: 800; color: var(--ba-navy); word-break: break-word; }
+    .badges { display: flex; gap: 5px; flex-shrink: 0; align-items: center; flex-wrap: wrap; }
+    .badge { font-size: 11px; padding: 2px 9px; border-radius: 999px; font-weight: 700; }
     .badge-trending { background: var(--ba-pink-soft); color: #D94F73; border: 1px solid #FFCBD8; }
     .badge-classic { background: #EBF6FF; color: var(--ba-blue); border: 1px solid #BCE2FF; }
     .badge-heat { background: #F1F8FF; color: #2D7FD3; border: 1px solid #D1EAFF; }
     .badge-pin { background: var(--ba-yellow-soft); color: #A67300; border: 1px solid #FFE28A; }
+    .badge-draft { background: var(--ba-yellow-soft); color: #A67300; border: 1px solid #FFE28A; }
+    .badge-ready { background: var(--ba-green-soft); color: #15803D; border: 1px solid #86EFAC; }
+    .badge-published { background: #EBF6FF; color: var(--ba-blue); border: 1px solid #9FD8FF; }
 
-    .card-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .card-tags { display: flex; flex-wrap: wrap; gap: 5px; }
     .mini-tag {
       font-size: 11px; padding: 2px 9px; border-radius: 7px; font-weight: 600;
       background: var(--ba-blue-soft); color: var(--ba-navy); border: 1px solid #D3ECFF;
     }
-    .mini-tag.genre {
-      color: #1477D2; border-color: #B9E1FF; background: #E8F5FF;
-    }
+    .mini-tag.genre { color: #1477D2; border-color: #B9E1FF; background: #E8F5FF; }
+    .mini-tag.pink { color: #C94469; border-color: #FFCBD8; background: var(--ba-pink-soft); }
 
     .card-meaning { font-size: 13px; color: var(--ba-muted); }
 
-    /* MomoTalk 风格漫剧示范台词气泡 */
     .card-dialogue {
       background: var(--ba-blue-soft);
       border: 1px solid #D6EDFF;
@@ -209,6 +265,34 @@
       background: var(--ba-pink); display: inline-block;
     }
 
+    .article-preview {
+      background: var(--ba-blue-soft); border: 1px solid #D6EDFF; border-radius: 12px;
+      padding: 12px 14px; font-size: 13px; color: var(--ba-navy);
+      white-space: pre-wrap; max-height: 240px; overflow-y: auto; line-height: 1.65;
+    }
+
+    .img-strip {
+      display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 8px;
+    }
+    .img-thumb {
+      flex-shrink: 0; height: 150px; border-radius: 11px; border: 1.5px solid var(--ba-sky);
+      cursor: zoom-in; transition: transform 0.15s, border-color 0.15s;
+      background: var(--ba-blue-soft); object-fit: cover;
+      box-shadow: 0 3px 10px rgba(18, 138, 250, 0.08);
+    }
+    .img-thumb:hover { transform: scale(1.03); border-color: var(--ba-blue); }
+
+    /* 手机/公众号排版预览框 */
+    .preview-shell {
+      background: #FFFFFF; border: 1.5px solid var(--ba-sky); border-radius: 18px;
+      padding: 22px 24px; max-height: 60vh; overflow-y: auto;
+      box-shadow: inset 0 1px 6px rgba(18, 138, 250, 0.05);
+      max-width: 560px; margin: 0 auto;
+    }
+    .preview-title { font-size: 20px; font-weight: 800; color: #1f2937; margin-bottom: 10px; line-height: 1.4; }
+    .preview-meta { font-size: 12px; color: #8c9bb0; margin-bottom: 16px; }
+    .theme-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+
     .card-foot {
       margin-top: auto; padding-top: 10px; border-top: 1px solid #E3F2FF;
       display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -217,11 +301,11 @@
     .card-ops { display: flex; gap: 5px; flex-wrap: wrap; }
 
     .empty-state {
-      text-align: center; padding: 64px 20px; color: var(--ba-muted);
+      text-align: center; padding: 48px 20px; color: var(--ba-muted);
       background: var(--ba-white); border: 1.5px dashed var(--ba-sky); border-radius: var(--radius);
     }
 
-    /* Modals：纯白大留白 + 天空蓝描边 */
+    /* Modals */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(43, 59, 94, 0.38);
       backdrop-filter: blur(4px);
@@ -230,7 +314,7 @@
     .modal-backdrop.open { display: flex; }
     .modal {
       background: var(--ba-white); border: 2px solid var(--ba-sky); border-radius: 20px;
-      width: 100%; max-width: 620px; max-height: 90vh; overflow-y: auto; padding: 24px;
+      width: 100%; max-width: 680px; max-height: 90vh; overflow-y: auto; padding: 24px;
       box-shadow: 0 20px 50px rgba(18, 138, 250, 0.18);
     }
     .modal h2 {
@@ -239,18 +323,21 @@
       display: flex; justify-content: space-between; align-items: center;
     }
     .form-group { margin-bottom: 14px; }
-    .form-group label { display: block; font-size: 12px; font-weight: 600; color: var(--ba-muted); margin-bottom: 6px; }
+    .form-group label { display: block; font-size: 12px; font-weight: 700; color: var(--ba-muted); margin-bottom: 6px; }
     .form-group input[type="text"], .form-group input[type="password"], .form-group input[type="number"], .form-group select, .form-group textarea {
       width: 100%;
     }
-    .checkbox-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+    .checkbox-grid { display: flex; flex-wrap: wrap; gap: 7px; }
     .checkbox-chip {
       display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600;
       color: var(--ba-navy); background: var(--ba-blue-soft); border: 1px solid var(--ba-sky);
       padding: 4px 11px; border-radius: 999px; cursor: pointer;
     }
     .checkbox-chip input { accent-color: var(--ba-blue); }
-    .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding-top: 12px; border-top: 1px solid #E6F4FF; }
+    .platform-group-title {
+      font-size: 12px; font-weight: 800; color: var(--ba-blue); margin: 10px 0 6px;
+    }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding-top: 12px; border-top: 1px solid #E6F4FF; flex-wrap: wrap; }
 
     .log-item {
       background: var(--ba-blue-soft); border: 1px solid #CFE9FF; border-radius: 12px;
@@ -264,7 +351,7 @@
       position: fixed; bottom: 24px; right: 24px; background: var(--ba-white); color: var(--ba-navy);
       border: 1.5px solid var(--ba-blue); padding: 11px 18px; border-radius: 12px;
       font-size: 13px; font-weight: 600; z-index: 200; opacity: 0; transform: translateY(10px);
-      transition: all 0.2s; pointer-events: none; max-width: 400px;
+      transition: all 0.2s; pointer-events: none; max-width: 420px;
       box-shadow: 0 10px 28px rgba(18, 138, 250, 0.2);
     }
     .toast.show { opacity: 1; transform: translateY(0); }
@@ -280,68 +367,186 @@
   <div class="container">
     <header>
       <div class="brand">
-        <h1>🎭 AI 漫剧热梗知识库</h1>
-        <p id="subtitle">经典梗底库 + 每日全网热榜 DeepSeek 自动炼梗 · 专为漫剧台词设计</p>
+        <h1>✨ 每日热梗 & 新闻 · 社媒内容工作台</h1>
+        <p>多平台新闻 + 网络热梗双采集 · 去 AI 味整合写稿 · 标准发布队列供外部 Agent 自动发帖</p>
       </div>
       <div class="header-actions">
-        <button class="btn-primary" onclick="openEditModal()">＋ 新增热梗</button>
-        <button class="btn-hot" id="scrapeBtn" onclick="triggerScrape()">🔥 立即抓热榜炼梗</button>
-        <button onclick="openExportModal()">📋 导出剧本 Prompt</button>
-        <button onclick="openLogsModal()">📜 日志 / 导入底库</button>
+        <button class="btn-hot" id="scrapeBtn" onclick="triggerScrape('both')">🔥 一键采集新闻+热梗</button>
+        <button onclick="openSettingsModal('platforms')">📡 采集平台 (<span id="hdrPlatCount">-</span>)</button>
+        <button onclick="openLogsModal()">📜 日志 / 底库导入</button>
         <button onclick="openSettingsModal()">⚙️ 设置</button>
         <button id="logoutBtn" style="display:none" onclick="logout()">退出登录</button>
       </div>
     </header>
 
     <section class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-label">可用热梗总数</div>
-        <div class="stat-val" id="statTotal">-</div>
+      <div class="stat-card clickable" onclick="switchTab('news')">
+        <div class="stat-label">📰 今日新闻 / 累计</div>
+        <div class="stat-val" id="statNews">-</div>
+        <div class="stat-sub" id="statNewsSub">点此查看每日新闻池</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">⭐ 经典底库</div>
-        <div class="stat-val" id="statClassic">-</div>
+      <div class="stat-card clickable" onclick="switchTab('memes')">
+        <div class="stat-label">🔥 热梗库总量</div>
+        <div class="stat-val" id="statMemes">-</div>
+        <div class="stat-sub" id="statMemesSub">-</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">🔥 热榜新梗</div>
-        <div class="stat-val" id="statTrending">-</div>
+      <div class="stat-card clickable" onclick="switchTab('studio')">
+        <div class="stat-label">✍️ 待发布文章 (Ready)</div>
+        <div class="stat-val" id="statReady">-</div>
+        <div class="stat-sub" id="statArticlesSub">-</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">📌 置顶神梗</div>
-        <div class="stat-val" id="statPinned">-</div>
+      <div class="stat-card clickable" onclick="openSettingsModal('platforms')">
+        <div class="stat-label">📡 已启用采集平台</div>
+        <div class="stat-val" id="statPlatforms">-</div>
+        <div class="stat-sub">点此自由勾选平台</div>
       </div>
-      <div class="stat-card" style="cursor:pointer" title="点击在线配置 DeepSeek Key" onclick="openSettingsModal()">
+      <div class="stat-card clickable" onclick="openSettingsModal()">
         <div class="stat-label">🤖 DeepSeek 状态（点击配置）</div>
-        <div class="stat-val" style="font-size:16px;margin-top:8px" id="statLlm">-</div>
+        <div class="stat-val" style="font-size:16px;margin-top:7px" id="statLlm">-</div>
         <div class="stat-sub" id="statCron"></div>
       </div>
     </section>
 
-    <section class="filters">
-      <div class="filter-row">
-        <input type="text" id="searchInput" class="search-input" placeholder="🔍 搜索梗词、含义、漫剧示范台词..." oninput="debouncedLoad()" />
-        <select id="genreSelect" onchange="loadMemes()">
-          <option value="">全部漫剧题材</option>
-        </select>
-        <select id="sourceSelect" onchange="loadMemes()">
-          <option value="">全部来源</option>
-          <option value="trending">🔥 仅看热榜新梗</option>
-          <option value="classic">⭐ 仅看经典底库</option>
-          <option value="pinned">📌 仅看置顶神梗</option>
-          <option value="blocked">🚫 查看已屏蔽</option>
-        </select>
-        <button onclick="resetFilters()">重置</button>
+    <nav class="nav-tabs">
+      <button class="nav-tab active" id="tabBtn-studio" onclick="switchTab('studio')">
+        ✍️ 整合写稿 & 发布队列 <span class="tab-badge" id="tabBadgeArticles">0</span>
+      </button>
+      <button class="nav-tab" id="tabBtn-news" onclick="switchTab('news')">
+        📰 每日新闻池 <span class="tab-badge" id="tabBadgeNews">0</span>
+      </button>
+      <button class="nav-tab" id="tabBtn-memes" onclick="switchTab('memes')">
+        🔥 网络热梗库 <span class="tab-badge" id="tabBadgeMemes">0</span>
+      </button>
+    </nav>
+
+    <!-- ==================== TAB 1: STUDIO & PUBLISH QUEUE ==================== -->
+    <section class="tab-panel active" id="panel-studio">
+      <div class="studio-grid">
+        <!-- Left: Material Picker -->
+        <div class="panel" style="margin-bottom:0">
+          <div class="panel-title">
+            <span>1. 勾选今日新闻与热梗素材</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn-sm btn-primary" onclick="smartPickForPlatform()">🎯 按平台智能选新闻</button>
+              <button class="btn-sm" onclick="selectTopNews(6)">选前 6 条</button>
+              <button class="btn-sm" onclick="clearPickedMaterials()">清空勾选</button>
+              <button class="btn-sm" onclick="openNewsModal()">＋ 手动加新闻</button>
+            </div>
+          </div>
+          <div id="studioNewsPickList" class="pick-list"></div>
+
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid #E6F4FF">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <label style="font-size:12px;font-weight:700;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+                <input type="checkbox" id="autoMixMemeKb" checked style="accent-color:var(--ba-blue)" />
+                自动从热梗库智能混入「今日热梗 + 置顶神梗」
+              </label>
+              <button class="btn-sm" onclick="switchTab('memes')">去热梗库自选 ＋</button>
+            </div>
+            <div id="pickedMemeChips" class="selected-chips"></div>
+          </div>
+        </div>
+
+        <!-- Right: Article Generator -->
+        <div class="panel" style="margin-bottom:0;display:flex;flex-direction:column">
+          <div class="panel-title">
+            <span>2. 生成有人味的社媒文章</span>
+            <span style="font-size:12px;color:var(--ba-muted);font-weight:600">已去 AI 味守则加固</span>
+          </div>
+          <div class="form-group">
+            <label>目标发布平台</label>
+            <select id="genPlatform" onchange="updatePlatformRuleHint()"></select>
+            <div id="platformRuleHint" style="font-size:11px;color:var(--ba-blue);margin-top:5px;font-weight:600"></div>
+          </div>
+          <div class="form-group">
+            <label>文章风格 / 活人感语气</label>
+            <select id="genStyle"></select>
+          </div>
+          <div class="form-group">
+            <label>补充要求（可选）</label>
+            <textarea id="genExtra" rows="3" placeholder="例如：多结合打工人视角、开头用反问句、重点吐槽第一条科技新闻..."></textarea>
+          </div>
+          <div class="form-group" style="margin-bottom:16px">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--ba-navy)">
+              <input type="checkbox" id="genAutoReady" style="accent-color:var(--ba-blue)" />
+              生成后直接标记为「待发布 Ready」，供外部发布 Agent 自动拉取
+            </label>
+          </div>
+          <div style="margin-top:auto;display:flex;flex-direction:column;gap:8px">
+            <button class="btn-primary" id="genArticleBtn" style="width:100%;justify-content:center;padding:11px 16px;font-size:14px" onclick="triggerGenerateArticle()">
+              ✨ 生成当前平台文章
+            </button>
+            <button class="btn-hot" id="genAllBtn" style="width:100%;justify-content:center;padding:10px 16px;font-size:13px" onclick="triggerGenerateAllPlatforms()">
+              🚀 一键三平台全生成（小红书 + 公众号 + 今日头条）
+            </button>
+          </div>
+        </div>
       </div>
-      <div class="tag-bar" id="sceneTagBar">
-        <span style="font-size:12px;color:var(--muted);margin-right:4px;">情绪场景：</span>
+
+      <!-- Article Queue -->
+      <div class="panel">
+        <div class="panel-title">
+          <span>3. 成稿库 & 发布 Agent 队列</span>
+          <div class="filter-row">
+            <select id="artStatusFilter" onchange="loadArticles()">
+              <option value="">全部状态</option>
+              <option value="ready">🟢 待发布 (Ready)</option>
+              <option value="draft">🟡 草稿 (Draft)</option>
+              <option value="published">✅ 已发布 (Published)</option>
+            </select>
+            <select id="artPlatformFilter" onchange="loadArticles()">
+              <option value="">全部平台</option>
+            </select>
+            <button class="btn-sm" onclick="openAgentApiModal()">🤖 发布 Agent 接入文档</button>
+          </div>
+        </div>
+        <div id="articlesContainer" class="cards-grid"></div>
       </div>
     </section>
 
-    <main id="cardsContainer" class="cards-grid"></main>
-    <div id="pagerBar" style="display:none;margin-top:20px;text-align:center">
-      <div id="pagerInfo" style="font-size:12px;color:var(--muted);margin-bottom:10px"></div>
-      <button id="loadMoreBtn" class="btn-primary" onclick="loadMoreMemes()">加载更多热梗</button>
-    </div>
+    <!-- ==================== TAB 2: DAILY NEWS POOL ==================== -->
+    <section class="tab-panel" id="panel-news">
+      <div class="panel">
+        <div class="filter-row" style="margin-bottom:12px">
+          <input type="text" id="newsSearchInput" class="search-input" placeholder="🔍 搜索新闻标题、摘要、吐槽角度..." oninput="debouncedLoadNews()" />
+          <select id="newsDateSelect" onchange="loadNews()">
+            <option value="">全部日期</option>
+          </select>
+          <button class="btn-primary" onclick="openNewsModal()">＋ 手动录入新闻</button>
+          <button class="btn-hot" onclick="triggerScrape('news')">📰 仅采集新闻</button>
+        </div>
+        <div class="tag-bar" id="newsCatBar"></div>
+      </div>
+      <div id="newsContainer" class="cards-grid"></div>
+    </section>
+
+    <!-- ==================== TAB 3: MEME LIBRARY ==================== -->
+    <section class="tab-panel" id="panel-memes">
+      <div class="panel">
+        <div class="filter-row" style="margin-bottom:12px">
+          <input type="text" id="searchInput" class="search-input" placeholder="🔍 搜索梗词、含义、网感例句..." oninput="debouncedLoadMemes()" />
+          <select id="genreSelect" onchange="loadMemes()">
+            <option value="">全部题材</option>
+          </select>
+          <select id="sourceSelect" onchange="loadMemes()">
+            <option value="">全部来源</option>
+            <option value="trending">🔥 仅看热榜新梗</option>
+            <option value="classic">⭐ 仅看经典底库</option>
+            <option value="pinned">📌 仅看置顶神梗</option>
+            <option value="blocked">🚫 查看已屏蔽</option>
+          </select>
+          <button class="btn-primary" onclick="openEditModal()">＋ 新增热梗</button>
+          <button onclick="openExportModal()">📋 导出 Prompt</button>
+          <button onclick="resetFilters()">重置</button>
+        </div>
+        <div class="tag-bar" id="sceneTagBar"></div>
+      </div>
+      <div id="cardsContainer" class="cards-grid"></div>
+      <div id="pagerBar" style="display:none;margin-top:20px;text-align:center">
+        <div id="pagerInfo" style="font-size:12px;color:var(--ba-muted);margin-bottom:10px"></div>
+        <button id="loadMoreBtn" class="btn-primary" onclick="loadMoreMemes()">加载更多热梗</button>
+      </div>
+    </section>
   </div>
 
   <!-- Login Modal -->
@@ -349,7 +554,7 @@
     <div class="modal" style="max-width:400px">
       <h2>🔐 管理员登录</h2>
       <div class="form-group">
-        <label>管理密码（在服务器 .env 中配置的 ADMIN_PASSWORD）</label>
+        <label>管理密码（服务器 .env 中配置的 ADMIN_PASSWORD）</label>
         <input type="password" id="loginPassword" placeholder="请输入密码" onkeydown="if(event.key==='Enter') doLogin()" />
       </div>
       <div class="modal-footer">
@@ -358,7 +563,7 @@
     </div>
   </div>
 
-  <!-- Create / Edit Modal -->
+  <!-- Add / Edit Meme Modal -->
   <div class="modal-backdrop" id="editModal">
     <div class="modal">
       <h2>
@@ -370,7 +575,7 @@
         <label>梗词 / 流行句式 *</label>
         <div style="display:flex;gap:8px">
           <input type="text" id="editTerm" placeholder="例如：草台班子、那咋了" />
-          <button class="btn-primary" id="aiFillBtn" onclick="aiFillCurrent()" style="white-space:nowrap">✨ AI 补全台词</button>
+          <button class="btn-primary" id="aiFillBtn" onclick="aiFillCurrent()" style="white-space:nowrap">✨ AI 补全例句</button>
         </div>
       </div>
       <div class="form-group">
@@ -378,7 +583,7 @@
         <div class="checkbox-grid" id="editSceneTags"></div>
       </div>
       <div class="form-group">
-        <label>适配漫剧题材</label>
+        <label>适配方向</label>
         <div class="checkbox-grid" id="editGenreTags"></div>
       </div>
       <div class="form-group">
@@ -386,8 +591,8 @@
         <textarea id="editMeaning" rows="2" placeholder="简短说明这个梗的用法和语境"></textarea>
       </div>
       <div class="form-group">
-        <label>漫剧示范台词（最关键，教 AI 怎么自然埋梗）</label>
-        <textarea id="editDialogue" rows="3" placeholder="写一句有画面感、带反差笑点的漫剧示范台词"></textarea>
+        <label>网感用法 / 示范例句</label>
+        <textarea id="editDialogue" rows="3" placeholder="写一句有活人感、可直接放进帖子的示范例句"></textarea>
       </div>
       <div class="filter-row">
         <div class="form-group" style="flex:1">
@@ -409,38 +614,109 @@
     </div>
   </div>
 
-  <!-- Export Prompt Modal -->
-  <div class="modal-backdrop" id="exportModal">
-    <div class="modal" style="max-width:720px">
+  <!-- Add News Modal -->
+  <div class="modal-backdrop" id="newsModal">
+    <div class="modal">
       <h2>
-        <span>📋 漫剧剧本热梗 Prompt 素材</span>
-        <button class="btn-sm" onclick="closeModal('exportModal')">✕</button>
+        <span>📰 手动录入一条新闻热点</span>
+        <button class="btn-sm" onclick="closeModal('newsModal')">✕</button>
       </h2>
-      <p style="font-size:12px;color:var(--muted);margin-bottom:10px">
-        已按当前筛选条件导出（优先置顶和高热度梗），可直接复制贴给 AI 写剧本或做台词网感润色：
-      </p>
-      <textarea id="exportTextarea" rows="16" readonly style="width:100%;font-family:monospace;font-size:12px"></textarea>
+      <div class="form-group">
+        <label>新闻标题 *</label>
+        <input type="text" id="newsTitle" placeholder="例如：某大厂宣布取消周报制度，打工人连夜欢呼" />
+      </div>
+      <div class="filter-row">
+        <div class="form-group" style="flex:1">
+          <label>新闻分类</label>
+          <select id="newsCategory"></select>
+        </div>
+        <div class="form-group" style="flex:1">
+          <label>来源平台</label>
+          <input type="text" id="newsSource" value="手动录入" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>一句话大白话摘要</label>
+        <textarea id="newsSummary" rows="2" placeholder="用人话讲清楚发生了什么"></textarea>
+      </div>
+      <div class="form-group">
+        <label>吐槽 / 切入角度（可选）</label>
+        <textarea id="newsAngle" rows="2" placeholder="比如：表面取消周报，实际改成日报站会？"></textarea>
+      </div>
       <div class="modal-footer">
-        <button onclick="closeModal('exportModal')">关闭</button>
-        <button class="btn-primary" onclick="copyExport()">一键复制</button>
+        <button onclick="closeModal('newsModal')">取消</button>
+        <button class="btn-primary" onclick="saveNews()">保存并加入素材池</button>
       </div>
     </div>
   </div>
 
-  <!-- Settings Modal -->
-  <div class="modal-backdrop" id="settingsModal">
-    <div class="modal">
+  <!-- Edit Article Modal -->
+  <div class="modal-backdrop" id="articleEditModal">
+    <div class="modal" style="max-width:760px">
       <h2>
-        <span>⚙️ 在线配置（Key 与 AI 查梗接入）</span>
-        <button class="btn-sm" onclick="closeModal('settingsModal')">✕</button>
+        <span>✍️ 编辑润色文章</span>
+        <button class="btn-sm" onclick="closeModal('articleEditModal')">✕</button>
       </h2>
+      <input type="hidden" id="artEditId" />
       <div class="form-group">
-        <label>DeepSeek API Key <span id="cfgLlmHint" style="color:var(--ba-blue);font-weight:700"></span></label>
-        <input type="password" id="cfgLlmKey" placeholder="输入新的 sk-...（留空则保持当前 Key 不变）" />
+        <label>文章主标题</label>
+        <input type="text" id="artEditTitle" />
+      </div>
+      <div class="form-group">
+        <label>正文内容（可直接发布）</label>
+        <textarea id="artEditContent" rows="13" style="line-height:1.7"></textarea>
       </div>
       <div class="filter-row">
         <div class="form-group" style="flex:1.4">
-          <label>模型接口 Base URL（兼容 OpenAI 协议）</label>
+          <label>话题标签（用空格或逗号分隔，不含 #）</label>
+          <input type="text" id="artEditTags" placeholder="今日吃瓜 网络热梗 科技早报" />
+        </div>
+        <div class="form-group" style="flex:0.8">
+          <label>发布状态</label>
+          <select id="artEditStatus">
+            <option value="draft">🟡 草稿 (draft)</option>
+            <option value="ready">🟢 待发布 (ready)</option>
+            <option value="published">✅ 已发布 (published)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>封面图 / 配图建议（供下游发布 Agent 参考）</label>
+        <input type="text" id="artEditCover" />
+      </div>
+      <div class="modal-footer">
+        <button onclick="closeModal('articleEditModal')">取消</button>
+        <button class="btn-primary" onclick="saveEditedArticle()">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Platform Picker Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal" style="max-width:740px">
+      <h2>
+        <span>⚙️ 系统配置（采集平台 / DeepSeek Key / 发布 Agent 接口）</span>
+        <button class="btn-sm" onclick="closeModal('settingsModal')">✕</button>
+      </h2>
+
+      <div class="form-group" id="platformPickerSection" style="background:var(--ba-blue-soft);padding:14px;border-radius:14px;border:1px solid #CFE9FF">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+          <label style="margin:0;color:var(--ba-navy);font-size:13px">📡 每日采集平台开关（共 24 个国内外平台可选，海外科技站由 DeepSeek 自动翻译）</label>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn-sm" onclick="setPlatformSelection('all')">全选</button>
+            <button type="button" class="btn-sm" onclick="setPlatformSelection('default')">推荐默认</button>
+          </div>
+        </div>
+        <div id="platformCheckboxes"></div>
+      </div>
+
+      <div class="form-group">
+        <label>DeepSeek API Key <span id="cfgLlmHint" style="color:var(--ba-blue)"></span></label>
+        <input type="password" id="cfgLlmKey" placeholder="输入新的 sk-...（留空保持当前 Key 不变）" />
+      </div>
+      <div class="filter-row">
+        <div class="form-group" style="flex:1.4">
+          <label>模型接口 Base URL（OpenAI 兼容）</label>
           <input type="text" id="cfgBaseUrl" placeholder="https://api.deepseek.com" />
         </div>
         <div class="form-group" style="flex:1">
@@ -450,11 +726,11 @@
       </div>
       <div class="filter-row">
         <div class="form-group" style="flex:1">
-          <label>每日自动抓热榜时间（北京时间：时 / 分）</label>
+          <label>每日自动采集时间（北京时间）</label>
           <div style="display:flex;gap:8px;align-items:center">
-            <input type="number" id="cfgCronHour" min="0" max="23" value="9" style="width:90px" />
+            <input type="number" id="cfgCronHour" min="0" max="23" value="9" style="width:85px" />
             <span>:</span>
-            <input type="number" id="cfgCronMin" min="0" max="59" value="30" style="width:90px" />
+            <input type="number" id="cfgCronMin" min="0" max="59" value="30" style="width:85px" />
           </div>
         </div>
         <div class="form-group" style="flex:1.2">
@@ -462,32 +738,151 @@
           <input type="text" id="cfgDomain" placeholder="meme.cgzhm.top" oninput="updateAiSnippet()" />
         </div>
       </div>
+      <div class="form-group" style="background:var(--ba-blue-soft);padding:13px 14px;border-radius:14px;border:1px solid #CFE9FF">
+        <div style="font-size:12px;font-weight:800;color:var(--ba-navy);margin-bottom:8px">
+          ⏰ 全自动每日流水线 & 出稿手机提醒（睡醒直接审稿/发帖）
+        </div>
+        <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
+          <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="cfgAutoGen" style="accent-color:var(--ba-blue)" />
+            每日定时采集完成后，自动生成小红书 + 公众号 + 今日头条三篇文章（自动跳过已写过的旧闻）
+          </label>
+          <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="cfgAutoReady" style="accent-color:var(--ba-blue)" />
+            自动生成的文章直接设为「🟢 待发布 Ready」（全自动无人值守给发布 Agent 拉取）
+          </label>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label>🔔 出稿手机通知 Webhook（可选：支持飞书 / 钉钉 / 企业微信 / Server酱 / 通用 JSON）</label>
+          <div style="display:flex;gap:8px">
+            <input type="text" id="cfgWebhook" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+            <button type="button" id="testWebhookBtn" onclick="testWebhookSettings()" style="white-space:nowrap">📨 测试通知</button>
+          </div>
+        </div>
+      </div>
+
       <div class="form-group">
-        <label>AI 自动查梗专用只读 Key（API_KEY） <span id="cfgApiKeyHint" style="color:var(--ba-blue);font-weight:700"></span></label>
+        <label>外部发布 Agent 专用 API_KEY <span id="cfgApiKeyHint" style="color:var(--ba-blue)"></span></label>
         <div style="display:flex;gap:8px">
           <input type="text" id="cfgApiKey" placeholder="留空保持不变，或点右侧随机生成" />
           <button type="button" onclick="genRandomApiKey()" style="white-space:nowrap">🎲 随机生成</button>
         </div>
       </div>
+      <div style="background:var(--ba-blue-soft);padding:13px 14px;border-radius:14px;border:1px solid #CFE9FF;margin-bottom:14px">
+        <div style="font-size:12px;font-weight:800;color:var(--ba-navy);margin-bottom:8px">
+          🎨 可选：AI 文生图接口（不填也默认 0 成本自动渲染高颜值社媒信息图 / 小红书轮播卡片）
+        </div>
+        <div class="form-group" style="margin-bottom:8px">
+          <label>AI 生图 API Key <span id="cfgImgHint" style="color:var(--ba-blue)"></span></label>
+          <input type="password" id="cfgImgKey" placeholder="可选：硅基流动 / OpenAI 生图 Key（留空不修改）" />
+        </div>
+        <div class="filter-row">
+          <div class="form-group" style="flex:1.4;margin-bottom:0">
+            <label>生图 Base URL</label>
+            <input type="text" id="cfgImgUrl" placeholder="https://api.siliconflow.cn/v1" />
+          </div>
+          <div class="form-group" style="flex:1;margin-bottom:0">
+            <label>生图模型名</label>
+            <input type="text" id="cfgImgModel" placeholder="Kwai-Kolors/Kolors" />
+          </div>
+        </div>
+      </div>
       <div class="form-group">
-        <label>AI 自动查梗接口地址（保存后可直接给 Antigravity 写剧本/文章调用）</label>
-        <textarea id="cfgAiSnippet" rows="3" readonly style="font-family:monospace;font-size:12px"></textarea>
+        <label>外部发布 Agent 对接接口预览</label>
+        <textarea id="cfgAiSnippet" rows="4" readonly style="font-family:monospace;font-size:12px"></textarea>
       </div>
       <div class="modal-footer" style="justify-content:space-between">
         <button id="testLlmBtn" onclick="testLlmSettings()">🔌 保存并测试 Key 连通性</button>
         <div style="display:flex;gap:10px">
           <button onclick="closeModal('settingsModal')">取消</button>
-          <button class="btn-primary" onclick="saveSettings()">保存配置</button>
+          <button class="btn-primary" onclick="saveSettings()">保存全部配置</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Layout Preview & Rich-Text Copy Modal -->
+  <div class="modal-backdrop" id="layoutPreviewModal" onclick="if(event.target===this) closeModal('layoutPreviewModal')">
+    <div class="modal" style="max-width:760px">
+      <h2>
+        <span id="previewModalTitle">📱 最终排版预览</span>
+        <button class="btn-sm" onclick="closeModal('layoutPreviewModal')">✕</button>
+      </h2>
+      <input type="hidden" id="previewArtId" />
+      <div class="theme-pills" id="previewThemeBar"></div>
+      <div id="previewAltTitlesBox" style="display:none;margin-bottom:12px;background:var(--ba-blue-soft);padding:10px 12px;border-radius:12px;border:1px solid #CFE9FF">
+        <div style="font-size:11px;font-weight:700;color:var(--ba-muted);margin-bottom:6px">💡 备选爆款标题（点击一键替换为主标题并自动重绘封面）：</div>
+        <div id="previewAltTitles" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+      </div>
+      <div class="preview-shell">
+        <div class="preview-title" id="previewArtTitle"></div>
+        <div class="preview-meta" id="previewArtMeta"></div>
+        <div id="previewArtCover" style="margin-bottom:14px"></div>
+        <div id="previewHtmlBody"></div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between">
+        <label style="font-size:12px;color:var(--ba-navy);font-weight:600;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="syncImagesTheme" checked style="accent-color:var(--ba-blue)" />
+          切主题同步换配图皮肤
+        </label>
+        <div id="previewActionBtns" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image Lightbox Modal -->
+  <div class="modal-backdrop" id="lightboxModal" onclick="if(event.target===this) closeModal('lightboxModal')">
+    <div class="modal" style="max-width:860px;text-align:center">
+      <h2>
+        <span>🖼️ 配图大图预览</span>
+        <button class="btn-sm" onclick="closeModal('lightboxModal')">✕</button>
+      </h2>
+      <img id="lightboxImg" src="" alt="配图预览" style="max-width:100%;max-height:70vh;border-radius:14px;border:1.5px solid var(--ba-sky)" />
+      <div class="modal-footer">
+        <button onclick="closeModal('lightboxModal')">关闭</button>
+        <a id="lightboxDownload" href="" download class="btn btn-primary" style="text-decoration:none">⬇️ 下载原图 PNG</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Publisher Agent API Modal -->
+  <div class="modal-backdrop" id="agentApiModal">
+    <div class="modal" style="max-width:720px">
+      <h2>
+        <span>🤖 外部发布 Agent 接入指南</span>
+        <button class="btn-sm" onclick="closeModal('agentApiModal')">✕</button>
+      </h2>
+      <p style="font-size:13px;color:var(--ba-muted);margin-bottom:10px">
+        你可以把下面这段说明直接发给你的**自动发布 Agent**，它就能定时来拉取「🟢 待发布 (ready)」文章并自动回写已发布状态：
+      </p>
+      <textarea id="agentApiTextarea" rows="15" readonly style="width:100%;font-family:monospace;font-size:12px"></textarea>
+      <div class="modal-footer">
+        <button onclick="closeModal('agentApiModal')">关闭</button>
+        <button class="btn-primary" onclick="copyTextById('agentApiTextarea', '已复制发布 Agent 对接说明')">一键复制</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Prompt Modal -->
+  <div class="modal-backdrop" id="exportModal">
+    <div class="modal" style="max-width:720px">
+      <h2>
+        <span>📋 热梗素材 Prompt 导出</span>
+        <button class="btn-sm" onclick="closeModal('exportModal')">✕</button>
+      </h2>
+      <textarea id="exportTextarea" rows="15" readonly style="width:100%;font-family:monospace;font-size:12px"></textarea>
+      <div class="modal-footer">
+        <button onclick="closeModal('exportModal')">关闭</button>
+        <button class="btn-primary" onclick="copyTextById('exportTextarea', '已复制 Prompt')">一键复制</button>
       </div>
     </div>
   </div>
 
   <!-- Logs & Import Modal -->
   <div class="modal-backdrop" id="logsModal">
-    <div class="modal" style="max-width:680px">
+    <div class="modal" style="max-width:700px">
       <h2>
-        <span>📜 任务日志与经典底库导入</span>
+        <span>📜 任务日志与 GitHub 经典底库导入</span>
         <button class="btn-sm" onclick="closeModal('logsModal')">✕</button>
       </h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -511,20 +906,75 @@
   <script>
     const state = {
       token: localStorage.getItem('meme_kb_token') || '',
-      meta: { scene_tags: [], genre_tags: [], auth_required: false },
+      meta: {
+        scene_tags: [], genre_tags: [], news_categories: [],
+        platform_catalog: [], enabled_platforms: [],
+        target_platforms: [], writing_styles: [], auth_required: false,
+      },
+      activeTab: 'studio',
       activeScene: '',
-      items: [],
-      total: 0,
+      activeNewsCat: '',
+      memes: [],
+      memesTotal: 0,
       pageSize: 48,
-      debounceTimer: null,
+      news: [],
+      articles: [],
+      pickedNewsIds: new Set(),
+      pickedMemes: new Map(), // id -> term
+      debounceMeme: null,
+      debounceNews: null,
     };
+
+    const PLATFORM_LABELS = {
+      xiaohongshu: '📕 小红书',
+      wechat: '💬 公众号',
+      toutiao: '🗞️ 今日头条',
+    };
+
+    const PLATFORM_HINTS = {
+      xiaohongshu: '选题规则：自动选「娱乐吃瓜 / 饭圈热点 / 生活奇闻 / 社会热事」，自动过滤硬核科技AI',
+      wechat: '选题规则：自动选「科技AI」为主 + 黄仁勋/大厂等重磅财经国际热新闻（过滤纯饭圈）',
+      toutiao: '选题规则：全板块（科技/社会/财经/国际/娱乐吃瓜）各取 1~2 条当日最高热度精华',
+    };
+
+    function updatePlatformRuleHint() {
+      const p = document.getElementById('genPlatform').value;
+      const el = document.getElementById('platformRuleHint');
+      if (el) el.textContent = PLATFORM_HINTS[p] || '';
+    }
+
+    async function smartPickForPlatform() {
+      const plat = document.getElementById('genPlatform').value || 'xiaohongshu';
+      try {
+        const res = await api(`/api/news/smart-pick?platform=${plat}&limit=6`);
+        state.pickedNewsIds.clear();
+        (res.ids || []).forEach(id => state.pickedNewsIds.add(id));
+        renderStudioNewsPicker();
+        renderNewsCards();
+        showToast(`已按「${PLATFORM_LABELS[plat] || plat}」选题规则智能勾选 ${state.pickedNewsIds.size} 条新闻`);
+      } catch (e) { showToast(e.message); }
+    }
 
     function showToast(msg) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.classList.add('show');
       clearTimeout(el._t);
-      el._t = setTimeout(() => el.classList.remove('show'), 3200);
+      el._t = setTimeout(() => el.classList.remove('show'), 3400);
+    }
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function openModal(id) { document.getElementById(id).classList.add('open'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+    function copyTextById(id, okMsg) {
+      const val = document.getElementById(id).value;
+      navigator.clipboard.writeText(val).then(() => showToast(okMsg || '已复制'));
     }
 
     async function api(path, opts = {}) {
@@ -544,28 +994,20 @@
       return ct.includes('application/json') ? res.json() : res.text();
     }
 
-    function openModal(id) { document.getElementById(id).classList.add('open'); }
-    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
-
     async function doLogin() {
       const pwd = document.getElementById('loginPassword').value;
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password: pwd }),
-        });
-        if (!res.ok) { showToast('密码错误'); return; }
-        const data = await res.json();
-        state.token = data.token || '';
-        localStorage.setItem('meme_kb_token', state.token);
-        closeModal('loginModal');
-        document.getElementById('logoutBtn').style.display = data.auth_required ? 'inline-flex' : 'none';
-        await refreshAll();
-        showToast('登录成功');
-      } catch (e) {
-        showToast(e.message);
-      }
+      const res = await fetch('/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pwd }),
+      });
+      if (!res.ok) { showToast('密码错误'); return; }
+      const data = await res.json();
+      state.token = data.token || '';
+      localStorage.setItem('meme_kb_token', state.token);
+      closeModal('loginModal');
+      document.getElementById('logoutBtn').style.display = data.auth_required ? 'inline-flex' : 'none';
+      await refreshAll();
+      showToast('登录成功');
     }
 
     function logout() {
@@ -574,22 +1016,68 @@
       openModal('loginModal');
     }
 
-    function renderFilterControls() {
-      const genreSel = document.getElementById('genreSelect');
-      genreSel.innerHTML = '<option value="">全部漫剧题材</option>' +
+    function switchTab(tab) {
+      state.activeTab = tab;
+      ['studio', 'news', 'memes'].forEach(t => {
+        document.getElementById(`tabBtn-${t}`).classList.toggle('active', t === tab);
+        document.getElementById(`panel-${t}`).classList.toggle('active', t === tab);
+      });
+    }
+
+    // ---------- Meta & Stats ----------
+
+    function initStaticDropdowns() {
+      const genPlat = document.getElementById('genPlatform');
+      const artPlat = document.getElementById('artPlatformFilter');
+      genPlat.innerHTML = state.meta.target_platforms.map(p =>
+        `<option value="${p.id}">${p.name} — ${p.desc}</option>`
+      ).join('');
+      artPlat.innerHTML = '<option value="">全部平台</option>' +
+        state.meta.target_platforms.map(p => `<option value="${p.id}">${p.name}</option>`).join('');
+
+      document.getElementById('genStyle').innerHTML = state.meta.writing_styles.map(s =>
+        `<option value="${s.id}">${s.name} — ${s.desc}</option>`
+      ).join('');
+
+      document.getElementById('newsCategory').innerHTML = state.meta.news_categories.map(c =>
+        `<option value="${c}">${c}</option>`
+      ).join('');
+
+      document.getElementById('genreSelect').innerHTML = '<option value="">全部题材</option>' +
         state.meta.genre_tags.map(g => `<option value="${g}">${g}</option>`).join('');
 
+      renderNewsCatBar();
+      renderSceneTagBar();
+      updatePlatformRuleHint();
+    }
+
+    function renderNewsCatBar() {
+      const bar = document.getElementById('newsCatBar');
+      bar.innerHTML = '<span style="font-size:12px;color:var(--ba-muted);font-weight:700;margin-right:4px">新闻分类：</span>' +
+        `<span class="tag-pill ${state.activeNewsCat === '' ? 'active' : ''}" onclick="selectNewsCat('')">全部</span>` +
+        state.meta.news_categories.map(c =>
+          `<span class="tag-pill ${state.activeNewsCat === c ? 'active' : ''}" onclick="selectNewsCat('${c}')">${c}</span>`
+        ).join('');
+    }
+
+    function selectNewsCat(c) {
+      state.activeNewsCat = c;
+      renderNewsCatBar();
+      loadNews();
+    }
+
+    function renderSceneTagBar() {
       const bar = document.getElementById('sceneTagBar');
-      bar.innerHTML = '<span style="font-size:12px;color:var(--muted);margin-right:4px;">情绪场景：</span>' +
+      bar.innerHTML = '<span style="font-size:12px;color:var(--ba-muted);font-weight:700;margin-right:4px">情绪场景：</span>' +
         `<span class="tag-pill ${state.activeScene === '' ? 'active' : ''}" onclick="selectScene('')">全部</span>` +
         state.meta.scene_tags.map(t =>
           `<span class="tag-pill ${state.activeScene === t ? 'active' : ''}" onclick="selectScene('${t}')">${t}</span>`
         ).join('');
     }
 
-    function selectScene(tag) {
-      state.activeScene = tag;
-      renderFilterControls();
+    function selectScene(t) {
+      state.activeScene = t;
+      renderSceneTagBar();
       loadMemes();
     }
 
@@ -598,38 +1086,598 @@
       document.getElementById('genreSelect').value = '';
       document.getElementById('sourceSelect').value = '';
       state.activeScene = '';
-      renderFilterControls();
+      renderSceneTagBar();
       loadMemes();
-    }
-
-    function debouncedLoad() {
-      clearTimeout(state.debounceTimer);
-      state.debounceTimer = setTimeout(loadMemes, 220);
-    }
-
-    function escapeHtml(s) {
-      return String(s || '')
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
     async function loadStats() {
       const s = await api('/api/stats');
-      document.getElementById('statTotal').textContent = s.total;
-      document.getElementById('statClassic').textContent = s.classic;
-      document.getElementById('statTrending').textContent = s.trending;
-      document.getElementById('statPinned').textContent = s.pinned;
+      const platCount = (state.meta.enabled_platforms || []).length;
+      const platTotal = (state.meta.platform_catalog || []).length || 17;
+
+      document.getElementById('statNews').textContent = `${s.news_today} / ${s.news_total}`;
+      document.getElementById('statNewsSub').textContent = `今日 ${s.today} 新闻 ${s.news_today} 条`;
+      document.getElementById('statMemes').textContent = s.total;
+      document.getElementById('statMemesSub').textContent = `经典 ${s.classic} · 热榜 ${s.trending} · 置顶 ${s.pinned}`;
+      document.getElementById('statReady').textContent = s.articles_ready;
+      document.getElementById('statArticlesSub').textContent = `累计生成成稿 ${s.articles_total} 篇`;
+      document.getElementById('statPlatforms').textContent = `${platCount} / ${platTotal}`;
+      document.getElementById('hdrPlatCount').textContent = `${platCount}/${platTotal}`;
       document.getElementById('statLlm').textContent = state.meta.llm_configured
         ? `✅ ${state.meta.llm_model}`
         : '⚠️ 未配 Key';
-      document.getElementById('statCron').textContent = `每日 ${(state.meta.cron_schedule || '').slice(0, 5)} 自动炼梗`;
+      document.getElementById('statCron').textContent = `每日 ${(state.meta.cron_schedule || '').slice(0, 5)} 自动采集`;
+
+      document.getElementById('tabBadgeArticles').textContent = s.articles_total;
+      document.getElementById('tabBadgeNews').textContent = s.news_total;
+      document.getElementById('tabBadgeMemes').textContent = s.total;
+    }
+
+    // ---------- News & Studio Picker ----------
+
+    function debouncedLoadNews() {
+      clearTimeout(state.debounceNews);
+      state.debounceNews = setTimeout(loadNews, 220);
+    }
+
+    async function loadNews() {
+      const q = document.getElementById('newsSearchInput').value.trim();
+      const dateVal = document.getElementById('newsDateSelect').value;
+      const params = new URLSearchParams({ limit: '60' });
+      if (q) params.set('q', q);
+      if (dateVal) params.set('news_date', dateVal);
+      if (state.activeNewsCat) params.set('category', state.activeNewsCat);
+
+      const data = await api(`/api/news?${params.toString()}`);
+      state.news = data.items || [];
+
+      // Populate date dropdown without losing selection
+      const sel = document.getElementById('newsDateSelect');
+      const prev = sel.value;
+      sel.innerHTML = '<option value="">全部日期</option>' +
+        (data.dates || []).map(d => `<option value="${d}">${d}</option>`).join('');
+      sel.value = prev;
+
+      renderNewsCards();
+      renderStudioNewsPicker();
+    }
+
+    function renderStudioNewsPicker() {
+      const box = document.getElementById('studioNewsPickList');
+      if (!state.news.length) {
+        box.innerHTML = `
+          <div class="empty-state" style="padding:28px 14px">
+            还没有采集到新闻热点。先点击右上角 <b>「🔥 一键采集新闻+热梗」</b>，或者点 <b>「＋ 手动加新闻」</b>。<br/>
+            <span style="font-size:12px">（也可以直接不选新闻，只勾选热梗库生成纯热梗吐槽帖）</span>
+          </div>`;
+        return;
+      }
+      box.innerHTML = state.news.slice(0, 30).map(n => {
+        const checked = state.pickedNewsIds.has(n.id);
+        return `
+          <label class="pick-item ${checked ? 'checked' : ''}" onclick="togglePickNews(${n.id}, event)">
+            <input type="checkbox" ${checked ? 'checked' : ''} onclick="event.stopPropagation(); togglePickNews(${n.id})" />
+            <div style="flex:1;min-width:0">
+              <div class="pick-title">
+                <span class="badge badge-classic" style="margin-right:4px">${escapeHtml(n.category)}</span>
+                ${n.is_used ? '<span class="badge" style="background:#EEF2F6;color:#64748B;margin-right:4px">已入稿</span>' : ''}
+                ${escapeHtml(n.title)}
+              </div>
+              <div class="pick-sub">${escapeHtml(n.summary || n.angle || '')}</div>
+            </div>
+          </label>`;
+      }).join('');
+    }
+
+    function togglePickNews(id, ev) {
+      if (ev && ev.target.tagName === 'INPUT') return;
+      if (state.pickedNewsIds.has(id)) state.pickedNewsIds.delete(id);
+      else state.pickedNewsIds.add(id);
+      renderStudioNewsPicker();
+      // Update button state in news tab if present
+      const btn = document.getElementById(`newsPickBtn-${id}`);
+      if (btn) {
+        const picked = state.pickedNewsIds.has(id);
+        btn.className = `btn-sm ${picked ? 'btn-selected' : ''}`;
+        btn.textContent = picked ? '✓ 已选入写稿' : '＋ 选入写稿';
+      }
+    }
+
+    function selectTopNews(count) {
+      state.pickedNewsIds.clear();
+      state.news.slice(0, count).forEach(n => state.pickedNewsIds.add(n.id));
+      renderStudioNewsPicker();
+      renderNewsCards();
+      showToast(`已勾选最新 ${Math.min(count, state.news.length)} 条新闻`);
+    }
+
+    function clearPickedMaterials() {
+      state.pickedNewsIds.clear();
+      state.pickedMemes.clear();
+      renderStudioNewsPicker();
+      renderPickedMemeChips();
+      renderNewsCards();
+      renderCards(state.memes);
+      showToast('已清空已选素材');
+    }
+
+    function togglePickMeme(id, term) {
+      if (state.pickedMemes.has(id)) {
+        state.pickedMemes.delete(id);
+      } else {
+        state.pickedMemes.set(id, term);
+      }
+      renderPickedMemeChips();
+      const btn = document.getElementById(`memePickBtn-${id}`);
+      if (btn) {
+        const picked = state.pickedMemes.has(id);
+        btn.className = `btn-sm ${picked ? 'btn-selected' : ''}`;
+        btn.textContent = picked ? '✓ 已选写稿' : '＋ 写稿';
+      }
+    }
+
+    function renderPickedMemeChips() {
+      const box = document.getElementById('pickedMemeChips');
+      if (state.pickedMemes.size === 0) {
+        box.innerHTML = '<span style="font-size:12px;color:var(--ba-muted)">未手动指定热梗（将自动智能匹配热梗库）</span>';
+        return;
+      }
+      box.innerHTML = Array.from(state.pickedMemes.entries()).map(([id, term]) => `
+        <span class="selected-chip">
+          🔥 ${escapeHtml(term)}
+          <button onclick="togglePickMeme(${id}, '${escapeHtml(term)}')" title="移除">✕</button>
+        </span>
+      `).join('');
+    }
+
+    function renderNewsCards() {
+      const box = document.getElementById('newsContainer');
+      if (!state.news.length) {
+        box.innerHTML = '<div class="empty-state" style="grid-column:1/-1">暂无新闻记录，点击右上角「🔥 一键采集新闻+热梗」即可自动抓取。</div>';
+        return;
+      }
+      box.innerHTML = state.news.map(n => {
+        const picked = state.pickedNewsIds.has(n.id);
+        return `
+          <article class="card" data-news-id="${n.id}">
+            <div class="card-head">
+              <div class="card-title">${escapeHtml(n.title)}</div>
+              <div class="badges">
+                ${n.is_used ? '<span class="badge" style="background:#EEF2F6;color:#64748B">已入稿</span>' : ''}
+                <span class="badge badge-classic">${escapeHtml(n.category)}</span>
+                <span class="badge badge-heat">热度 ${n.heat_score}</span>
+              </div>
+            </div>
+            ${n.summary ? `<div class="card-meaning">${escapeHtml(n.summary)}</div>` : ''}
+            ${n.angle ? `
+              <div class="card-dialogue">
+                <span>网感切入 / 吐槽视角</span>
+                ${escapeHtml(n.angle)}
+              </div>` : ''}
+            <div class="card-foot">
+              <div class="card-meta">
+                ${escapeHtml(n.source_platform)} · ${escapeHtml(n.news_date)}
+                ${n.source_url ? ` · <a href="${escapeHtml(n.source_url)}" target="_blank" style="color:var(--ba-blue);text-decoration:none">原文↗</a>` : ''}
+              </div>
+              <div class="card-ops">
+                <button id="newsPickBtn-${n.id}" class="btn-sm ${picked ? 'btn-selected' : ''}" onclick="togglePickNews(${n.id})">${picked ? '✓ 已选入写稿' : '＋ 选入写稿'}</button>
+                <button class="btn-sm btn-danger" onclick="removeNews(${n.id})">删</button>
+              </div>
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    function openNewsModal() {
+      document.getElementById('newsTitle').value = '';
+      document.getElementById('newsSummary').value = '';
+      document.getElementById('newsAngle').value = '';
+      openModal('newsModal');
+    }
+
+    async function saveNews() {
+      const payload = {
+        title: document.getElementById('newsTitle').value.trim(),
+        category: document.getElementById('newsCategory').value,
+        source_platform: document.getElementById('newsSource').value.trim() || '手动录入',
+        summary: document.getElementById('newsSummary').value.trim(),
+        angle: document.getElementById('newsAngle').value.trim(),
+      };
+      if (!payload.title) { showToast('新闻标题不能为空'); return; }
+      try {
+        const res = await api('/api/news', { method: 'POST', body: JSON.stringify(payload) });
+        if (res.item) state.pickedNewsIds.add(res.item.id);
+        closeModal('newsModal');
+        await Promise.all([loadNews(), loadStats()]);
+        showToast('新闻已入库并勾选进写稿素材');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function removeNews(id) {
+      if (!confirm('确定删除这条新闻吗？')) return;
+      await api(`/api/news/${id}`, { method: 'DELETE' });
+      state.pickedNewsIds.delete(id);
+      state.news = state.news.filter(n => n.id !== id);
+      const el = document.querySelector(`[data-news-id="${id}"]`);
+      if (el) el.remove();
+      renderStudioNewsPicker();
+      loadStats();
+      showToast('已删除');
+    }
+
+    // ---------- Articles & Publishing Queue ----------
+
+    async function loadArticles() {
+      const status = document.getElementById('artStatusFilter').value;
+      const platform = document.getElementById('artPlatformFilter').value;
+      const params = new URLSearchParams({ limit: '30' });
+      if (status) params.set('status', status);
+      if (platform) params.set('platform', platform);
+      const data = await api(`/api/articles?${params.toString()}`);
+      state.articles = data.items || [];
+      renderArticles();
+    }
+
+    function statusBadgeHtml(st) {
+      if (st === 'ready') return '<span class="badge badge-ready">🟢 待发布 (Ready)</span>';
+      if (st === 'published') return '<span class="badge badge-published">✅ 已发布</span>';
+      return '<span class="badge badge-draft">🟡 草稿</span>';
+    }
+
+    function renderArticles() {
+      const box = document.getElementById('articlesContainer');
+      if (!state.articles.length) {
+        box.innerHTML = '<div class="empty-state" style="grid-column:1/-1">还没有生成文章。在上方勾选新闻和热梗，点「✨ DeepSeek 整合热梗生成文章」即可一键成稿！</div>';
+        return;
+      }
+      box.innerHTML = state.articles.map(a => {
+        const imgs = a.images || [];
+        const charCount = (a.content || '').replace(/\s+/g, '').length;
+        const ts = encodeURIComponent(a.updated_at || '');
+        return `
+        <article class="card ${a.status === 'ready' ? 'ready-card' : ''}" data-article-id="${a.id}">
+          <div class="card-head">
+            <div class="card-title">${escapeHtml(a.title)}</div>
+            <div class="badges">
+              ${statusBadgeHtml(a.status)}
+              <span class="badge badge-classic">${escapeHtml(PLATFORM_LABELS[a.platform] || a.platform)}</span>
+            </div>
+          </div>
+          ${(a.used_meme_terms || []).length ? `
+            <div class="card-tags">
+              ${a.used_meme_terms.map(t => `<span class="mini-tag pink">🔥 ${escapeHtml(t)}</span>`).join('')}
+            </div>` : ''}
+          ${imgs.length ? `
+            <div class="img-strip">
+              ${imgs.map(u => `<img class="img-thumb" src="${escapeHtml(u)}?v=${ts}" alt="配图" onclick="openLightbox('${escapeHtml(u)}?v=${ts}')" title="点击查看大图与下载" />`).join('')}
+            </div>` : ''}
+          <div class="article-preview">${escapeHtml(a.content)}</div>
+          ${(a.tags || []).length ? `
+            <div class="card-tags">
+              ${a.tags.map(t => `<span class="mini-tag genre">#${escapeHtml(t)}</span>`).join('')}
+            </div>` : ''}
+          <div class="card-foot">
+            <div class="card-meta">ID #${a.id} · ${charCount} 字 · 配图 ${imgs.length} 张 · ${escapeHtml(a.article_date)}</div>
+            <div class="card-ops">
+              <button class="btn-sm btn-primary" onclick="openLayoutPreview(${a.id})">📱 排版预览</button>
+              <button class="btn-sm" onclick="rerenderImages(${a.id})">🎨 ${imgs.length ? '重绘配图' : '生成配图'}</button>
+              <button class="btn-sm" onclick="copyArticle(${a.id})">复制纯文</button>
+              <button class="btn-sm" onclick="openArticleEdit(${a.id})">编辑</button>
+              ${a.status !== 'ready'
+                ? `<button class="btn-sm btn-ready" onclick="setArticleStatus(${a.id}, 'ready')">设为待发布</button>`
+                : `<button class="btn-sm" onclick="setArticleStatus(${a.id}, 'draft')">退回草稿</button>`}
+              ${a.status !== 'published'
+                ? `<button class="btn-sm" onclick="setArticleStatus(${a.id}, 'published')">标为已发</button>` : ''}
+              <button class="btn-sm btn-danger" onclick="removeArticle(${a.id})">删</button>
+            </div>
+          </div>
+        </article>`;
+      }).join('');
+    }
+
+    function openLightbox(url) {
+      document.getElementById('lightboxImg').src = url;
+      document.getElementById('lightboxDownload').href = url.split('?')[0];
+      openModal('lightboxModal');
+    }
+
+    function openLayoutPreview(id) {
+      const a = state.articles.find(x => x.id === id);
+      if (!a) return;
+      document.getElementById('previewArtId').value = a.id;
+      renderLayoutPreviewContent(a);
+      openModal('layoutPreviewModal');
+    }
+
+    function renderLayoutPreviewContent(a) {
+      const themes = state.meta.layout_themes || [
+        { id: 'ba_sky', name: '碧蓝科技风' },
+        { id: 'minimal_ink', name: '极简高级灰' },
+        { id: 'magazine_red', name: '红白杂志风' },
+        { id: 'emerald_tea', name: '清新抹茶绿' },
+      ];
+      const curTheme = a.theme || 'ba_sky';
+      document.getElementById('previewThemeBar').innerHTML =
+        '<span style="font-size:12px;font-weight:700;color:var(--ba-muted)">排版主题：</span>' +
+        themes.map(t =>
+          `<span class="tag-pill ${curTheme === t.id ? 'active' : ''}" onclick="switchArticleTheme(${a.id}, '${t.id}')">${escapeHtml(t.name)}</span>`
+        ).join('');
+
+      document.getElementById('previewModalTitle').textContent = a.platform === 'xiaohongshu'
+        ? '📱 小红书笔记与轮播卡片预览'
+        : '📱 最终排版预览（微信 / 头条图文混排直出）';
+
+      // Render clickable alt_titles for 1-click headline swap
+      const alts = (a.alt_titles || []).filter(t => t && t !== a.title);
+      const altBox = document.getElementById('previewAltTitlesBox');
+      if (alts.length) {
+        altBox.style.display = 'block';
+        document.getElementById('previewAltTitles').innerHTML = alts.map((t, idx) =>
+          `<button class="btn-sm" onclick="useAltTitle(${a.id}, ${idx})">🔄 ${escapeHtml(t)}</button>`
+        ).join('');
+      } else {
+        altBox.style.display = 'none';
+      }
+
+      document.getElementById('previewArtTitle').textContent = a.title;
+      document.getElementById('previewArtMeta').textContent =
+        `${PLATFORM_LABELS[a.platform] || a.platform} · ${a.article_date} · 共 ${(a.content || '').replace(/\s+/g, '').length} 字 · 配图 ${(a.images || []).length} 张`;
+
+      const coverBox = document.getElementById('previewArtCover');
+      const imgs = a.images || [];
+      if (imgs.length) {
+        const ts = encodeURIComponent(a.updated_at || '');
+        coverBox.innerHTML = `<img src="${escapeHtml(imgs[0])}?v=${ts}" style="width:100%;border-radius:10px;border:1px solid #E5F0FA" />`;
+      } else {
+        coverBox.innerHTML = '';
+      }
+      document.getElementById('previewHtmlBody').innerHTML = a.html_content || `<p>${escapeHtml(a.content)}</p>`;
+
+      // Platform-smart action buttons (avoid copying HTML for Xiaohongshu)
+      const actBox = document.getElementById('previewActionBtns');
+      const zipBtn = imgs.length
+        ? `<button onclick="downloadImagesZip(${a.id})">⬇️ 下载全部配图 ZIP (${imgs.length}张)</button>`
+        : '';
+      if (a.platform === 'xiaohongshu') {
+        actBox.innerHTML = `
+          ${zipBtn}
+          <button class="btn-primary" onclick="copyArticle(${a.id})">📋 一键复制小红书纯文 + #标签</button>
+        `;
+      } else {
+        actBox.innerHTML = `
+          ${zipBtn}
+          <button onclick="copyPreviewHtmlCode()">&lt;/&gt; 复制 HTML 源码</button>
+          <button class="btn-primary" onclick="copyPreviewRichText()">📋 一键复制富文本（直接粘公众号/头条）</button>
+        `;
+      }
+    }
+
+    async function useAltTitle(id, altIdx) {
+      const a = state.articles.find(x => x.id === id);
+      if (!a) return;
+      const alts = (a.alt_titles || []).filter(t => t && t !== a.title);
+      const chosen = alts[altIdx];
+      if (!chosen) return;
+      showToast('正在替换主标题并自动重绘封面...');
+      try {
+        const res = await api(`/api/articles/${id}/select-title`, {
+          method: 'POST',
+          body: JSON.stringify({ title: chosen, rerender_images: true }),
+        });
+        if (res.item) {
+          const idx = state.articles.findIndex(x => x.id === id);
+          if (idx !== -1) state.articles[idx] = res.item;
+          renderLayoutPreviewContent(res.item);
+          renderArticles();
+        }
+        showToast('已切换为新标题并重绘封面！');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function downloadImagesZip(id) {
+      showToast('正在打包下载全部配图 ZIP...');
+      try {
+        const headers = {};
+        if (state.token) headers['X-Admin-Token'] = state.token;
+        const res = await fetch(`/api/articles/${id}/images.zip`, { headers });
+        if (!res.ok) throw new Error('打包失败，请先生成配图');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `article_${id}_images.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('✅ 已开始下载配图 ZIP 包');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function switchArticleTheme(id, themeId) {
+      const syncImg = document.getElementById('syncImagesTheme').checked;
+      showToast('正在切换排版主题...');
+      try {
+        const res = await api(`/api/articles/${id}/format`, {
+          method: 'POST',
+          body: JSON.stringify({ theme: themeId, rerender_images: syncImg }),
+        });
+        if (res.item) {
+          const idx = state.articles.findIndex(x => x.id === id);
+          if (idx !== -1) state.articles[idx] = res.item;
+          renderLayoutPreviewContent(res.item);
+          renderArticles();
+        }
+        showToast('主题已切换' + (syncImg ? '并同步更新配图皮肤' : ''));
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function copyPreviewRichText() {
+      const id = parseInt(document.getElementById('previewArtId').value, 10);
+      const a = state.articles.find(x => x.id === id);
+      if (!a) return;
+      const htmlStr = a.html_content || document.getElementById('previewHtmlBody').innerHTML;
+      const plainStr = `${a.title}\n\n${a.content}`;
+      try {
+        if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/html': new Blob([htmlStr], { type: 'text/html' }),
+              'text/plain': new Blob([plainStr], { type: 'text/plain' }),
+            }),
+          ]);
+          showToast('✅ 已复制富文本！直接去公众号 / 头条编辑器 Ctrl+V 粘贴即可保留全部样式');
+          return;
+        }
+      } catch {}
+      // Fallback: select rendered DOM node
+      const el = document.getElementById('previewHtmlBody');
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.execCommand('copy');
+      sel.removeAllRanges();
+      showToast('✅ 已复制富文本！去公众号 / 头条直接 Ctrl+V 粘贴即可');
+    }
+
+    function copyPreviewHtmlCode() {
+      const id = parseInt(document.getElementById('previewArtId').value, 10);
+      const a = state.articles.find(x => x.id === id);
+      if (!a) return;
+      navigator.clipboard.writeText(a.html_content || '').then(() => showToast('已复制微信兼容内联 HTML 源码'));
+    }
+
+    async function rerenderImages(id) {
+      showToast('正在渲染高颜值配图卡片...');
+      try {
+        const res = await api(`/api/articles/${id}/render-images`, { method: 'POST' });
+        await loadArticles();
+        showToast(`配图渲染完成，共 ${(res.images || []).length} 张 PNG（点击缩略图可放大下载）`);
+      } catch (e) { showToast(e.message); }
+    }
+
+    function copyArticle(id) {
+      const a = state.articles.find(x => x.id === id);
+      if (!a) return;
+      const tagsStr = (a.tags || []).map(t => `#${t}`).join(' ');
+      const txt = `${a.title}\n\n${a.content}${tagsStr ? '\n\n' + tagsStr : ''}`;
+      navigator.clipboard.writeText(txt).then(() => showToast('已复制标题、正文与话题标签'));
+    }
+
+    function openArticleEdit(id) {
+      const a = state.articles.find(x => x.id === id);
+      if (!a) return;
+      document.getElementById('artEditId').value = a.id;
+      document.getElementById('artEditTitle').value = a.title;
+      document.getElementById('artEditContent').value = a.content;
+      document.getElementById('artEditTags').value = (a.tags || []).join(' ');
+      document.getElementById('artEditStatus').value = a.status || 'draft';
+      document.getElementById('artEditCover').value = a.cover_prompt || '';
+      openModal('articleEditModal');
+    }
+
+    async function saveEditedArticle() {
+      const id = document.getElementById('artEditId').value;
+      const tagsRaw = document.getElementById('artEditTags').value.trim();
+      const tags = tagsRaw ? tagsRaw.split(/[\s,，#]+/).filter(Boolean) : [];
+      const payload = {
+        title: document.getElementById('artEditTitle').value.trim(),
+        content: document.getElementById('artEditContent').value.trim(),
+        tags,
+        status: document.getElementById('artEditStatus').value,
+        cover_prompt: document.getElementById('artEditCover').value.trim(),
+      };
+      try {
+        await api(`/api/articles/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+        closeModal('articleEditModal');
+        await Promise.all([loadArticles(), loadStats()]);
+        showToast('文章修改已保存');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function setArticleStatus(id, status) {
+      try {
+        await api(`/api/articles/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+        await Promise.all([loadArticles(), loadStats()]);
+        const map = { ready: '已标记为待发布（外部发布 Agent 现在可以拉取了）', draft: '已退回草稿', published: '已标记为已发布' };
+        showToast(map[status] || '状态已更新');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function removeArticle(id) {
+      if (!confirm('确定永久删除这篇文章吗？')) return;
+      await api(`/api/articles/${id}`, { method: 'DELETE' });
+      await Promise.all([loadArticles(), loadStats()]);
+      showToast('已删除');
+    }
+
+    async function triggerGenerateArticle() {
+      const btn = document.getElementById('genArticleBtn');
+      btn.disabled = true; btn.textContent = '⏳ DeepSeek 正在融合热梗写稿中...';
+      try {
+        const payload = {
+          news_ids: Array.from(state.pickedNewsIds),
+          meme_ids: Array.from(state.pickedMemes.keys()),
+          auto_mix_meme_kb: document.getElementById('autoMixMemeKb').checked,
+          platform: document.getElementById('genPlatform').value,
+          style: document.getElementById('genStyle').value,
+          extra_instruction: document.getElementById('genExtra').value.trim(),
+          auto_ready: document.getElementById('genAutoReady').checked,
+        };
+        const res = await api('/api/articles/generate', { method: 'POST', body: JSON.stringify(payload) });
+        showToast(res.summary || '正在后台写稿...');
+        if (res.job_id) {
+          const done = await pollJobUntilDone(res.job_id);
+          showToast(done.summary || '生成完成');
+        }
+        await Promise.all([loadArticles(), loadStats()]);
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = '✨ 生成当前平台文章';
+      }
+    }
+
+    async function triggerGenerateAllPlatforms() {
+      const btn = document.getElementById('genAllBtn');
+      btn.disabled = true; btn.textContent = '⏳ 正在分平台智能选题并生成 3 篇文章（约 40~80 秒）...';
+      try {
+        const payload = {
+          platforms: ['xiaohongshu', 'wechat', 'toutiao'],
+          meme_ids: Array.from(state.pickedMemes.keys()),
+          auto_mix_meme_kb: document.getElementById('autoMixMemeKb').checked,
+          style: document.getElementById('genStyle').value,
+          extra_instruction: document.getElementById('genExtra').value.trim(),
+          auto_ready: document.getElementById('genAutoReady').checked,
+        };
+        const res = await api('/api/articles/generate-all', { method: 'POST', body: JSON.stringify(payload) });
+        showToast(res.summary || '正在后台批量生成三平台文章...');
+        if (res.job_id) {
+          const done = await pollJobUntilDone(res.job_id);
+          showToast(done.summary || '三平台生成完成');
+        }
+        await Promise.all([loadArticles(), loadStats()]);
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = '🚀 一键三平台全生成（小红书 + 公众号 + 今日头条）';
+      }
+    }
+
+    // ---------- Meme Library (In-place updates, zero scroll jump) ----------
+
+    function debouncedLoadMemes() {
+      clearTimeout(state.debounceMeme);
+      state.debounceMeme = setTimeout(() => loadMemes(false), 220);
     }
 
     async function loadMemes(append = false) {
       const q = document.getElementById('searchInput').value.trim();
       const genre = document.getElementById('genreSelect').value;
       const src = document.getElementById('sourceSelect').value;
-      const offset = append ? state.items.length : 0;
+      const offset = append ? state.memes.length : 0;
 
       const params = new URLSearchParams({ limit: String(state.pageSize), offset: String(offset) });
       if (q) params.set('q', q);
@@ -641,36 +1689,30 @@
 
       const data = await api(`/api/memes?${params.toString()}`);
       const batch = data.items || [];
-      state.total = data.total || 0;
-      state.items = append ? state.items.concat(batch) : batch;
-      renderCards(state.items);
+      state.memesTotal = data.total || 0;
+      state.memes = append ? state.memes.concat(batch) : batch;
+      renderCards(state.memes);
       renderPager();
     }
 
     async function loadMoreMemes() {
       const btn = document.getElementById('loadMoreBtn');
       btn.disabled = true; btn.textContent = '加载中...';
-      try {
-        await loadMemes(true);
-      } finally {
-        btn.disabled = false; btn.textContent = '加载更多热梗';
-      }
+      try { await loadMemes(true); } finally { btn.disabled = false; btn.textContent = '加载更多热梗'; }
     }
 
     function renderPager() {
       const bar = document.getElementById('pagerBar');
       const info = document.getElementById('pagerInfo');
       const btn = document.getElementById('loadMoreBtn');
-      if (state.total === 0) {
-        bar.style.display = 'none';
-        return;
-      }
+      if (state.memesTotal === 0) { bar.style.display = 'none'; return; }
       bar.style.display = 'block';
-      info.textContent = `当前已显示 ${state.items.length} / 共 ${state.total} 条热梗`;
-      btn.style.display = state.items.length < state.total ? 'inline-flex' : 'none';
+      info.textContent = `当前已显示 ${state.memes.length} / 共 ${state.memesTotal} 条热梗`;
+      btn.style.display = state.memes.length < state.memesTotal ? 'inline-flex' : 'none';
     }
 
     function buildCardHtml(m) {
+      const picked = state.pickedMemes.has(m.id);
       return `
         <article class="card ${m.is_pinned ? 'pinned' : ''} ${m.is_blocked ? 'blocked' : ''}" data-meme-id="${m.id}">
           <div class="card-head">
@@ -690,12 +1732,13 @@
           ${m.meaning ? `<div class="card-meaning">${escapeHtml(m.meaning)}</div>` : ''}
           ${m.example_dialogue ? `
             <div class="card-dialogue">
-              <span>漫剧示范台词</span>
+              <span>网感示范例句</span>
               ${escapeHtml(m.example_dialogue)}
             </div>` : ''}
           <div class="card-foot">
             <div class="card-meta">来源: ${escapeHtml(m.source_platform)} · ${escapeHtml((m.updated_at || '').slice(0, 10))}</div>
             <div class="card-ops">
+              <button id="memePickBtn-${m.id}" class="btn-sm ${picked ? 'btn-selected' : ''}" onclick="togglePickMeme(${m.id}, '${escapeHtml(m.term)}')">${picked ? '✓ 已选写稿' : '＋ 写稿'}</button>
               <button class="btn-sm" onclick="copyOne(${m.id})">复制</button>
               <button class="btn-sm" onclick="togglePin(${m.id}, ${!m.is_pinned})">${m.is_pinned ? '取消置顶' : '置顶'}</button>
               <button class="btn-sm" onclick="openEditModal(${m.id})">编辑</button>
@@ -703,56 +1746,49 @@
               <button class="btn-sm btn-danger" onclick="removeMeme(${m.id})">删</button>
             </div>
           </div>
-        </article>
-      `;
+        </article>`;
     }
 
     function renderCards(items) {
       const box = document.getElementById('cardsContainer');
       if (!items.length) {
-        box.innerHTML = '<div class="empty-state" style="grid-column:1/-1">暂无符合条件的热梗，试试切换筛选条件或点击「＋ 新增热梗」。</div>';
+        box.innerHTML = '<div class="empty-state" style="grid-column:1/-1">暂无符合条件的热梗。</div>';
         return;
       }
       box.innerHTML = items.map(buildCardHtml).join('');
     }
 
     function patchCardInPlace(updatedItem) {
-      const idx = state.items.findIndex(x => x.id === updatedItem.id);
-      if (idx !== -1) state.items[idx] = updatedItem;
+      const idx = state.memes.findIndex(x => x.id === updatedItem.id);
+      if (idx !== -1) state.memes[idx] = updatedItem;
       const el = document.querySelector(`[data-meme-id="${updatedItem.id}"]`);
       if (el) el.outerHTML = buildCardHtml(updatedItem);
     }
 
     function removeCardInPlace(id) {
-      state.items = state.items.filter(x => x.id !== id);
-      state.total = Math.max(0, state.total - 1);
+      state.memes = state.memes.filter(x => x.id !== id);
+      state.memesTotal = Math.max(0, state.memesTotal - 1);
       const el = document.querySelector(`[data-meme-id="${id}"]`);
       if (el) el.remove();
-      if (!state.items.length) renderCards([]);
+      if (!state.memes.length) renderCards([]);
       renderPager();
     }
 
     function copyOne(id) {
-      const m = state.items.find(x => x.id === id);
+      const m = state.memes.find(x => x.id === id);
       if (!m) return;
-      const txt = `【${m.term}】\n含义：${m.meaning}\n示范台词：${m.example_dialogue}`;
-      navigator.clipboard.writeText(txt).then(() => showToast('已复制该热梗到剪贴板'));
+      navigator.clipboard.writeText(`【${m.term}】\n含义：${m.meaning}\n例句：${m.example_dialogue}`)
+        .then(() => showToast('已复制到剪贴板'));
     }
 
     async function togglePin(id, val) {
       try {
         const res = await api(`/api/memes/${id}`, { method: 'PATCH', body: JSON.stringify({ is_pinned: val }) });
-        const src = document.getElementById('sourceSelect').value;
-        if (src === 'pinned' && !val) {
-          removeCardInPlace(id);
-        } else if (res.item) {
-          patchCardInPlace(res.item);
-        }
+        if (document.getElementById('sourceSelect').value === 'pinned' && !val) removeCardInPlace(id);
+        else if (res.item) patchCardInPlace(res.item);
         loadStats();
         showToast(val ? '已置顶为神梗（下次刷新自动排在最前）' : '已取消置顶');
-      } catch (e) {
-        showToast(e.message);
-      }
+      } catch (e) { showToast(e.message); }
     }
 
     async function toggleBlock(id, val) {
@@ -761,9 +1797,7 @@
         removeCardInPlace(id);
         loadStats();
         showToast(val ? '已屏蔽该尬梗' : '已恢复该热梗');
-      } catch (e) {
-        showToast(e.message);
-      }
+      } catch (e) { showToast(e.message); }
     }
 
     async function removeMeme(id) {
@@ -773,17 +1807,13 @@
         removeCardInPlace(id);
         loadStats();
         showToast('已删除');
-      } catch (e) {
-        showToast(e.message);
-      }
+      } catch (e) { showToast(e.message); }
     }
 
     function renderTagCheckboxes(containerId, allTags, selectedTags) {
       const set = new Set(selectedTags || []);
       document.getElementById(containerId).innerHTML = allTags.map(t => `
-        <label class="checkbox-chip">
-          <input type="checkbox" value="${t}" ${set.has(t) ? 'checked' : ''} /> ${t}
-        </label>
+        <label class="checkbox-chip"><input type="checkbox" value="${t}" ${set.has(t) ? 'checked' : ''} /> ${t}</label>
       `).join('');
     }
 
@@ -792,7 +1822,7 @@
     }
 
     function openEditModal(id = null) {
-      const m = id ? state.items.find(x => x.id === id) : null;
+      const m = id ? state.memes.find(x => x.id === id) : null;
       document.getElementById('editModalTitle').textContent = m ? '编辑热梗' : '新增热梗';
       document.getElementById('editId').value = m ? m.id : '';
       document.getElementById('editTerm').value = m ? m.term : '';
@@ -810,23 +1840,17 @@
       const meaning = document.getElementById('editMeaning').value.trim();
       if (!term) { showToast('请先输入梗词'); return; }
       const btn = document.getElementById('aiFillBtn');
-      btn.disabled = true; btn.textContent = '✨ DeepSeek 生成中...';
+      btn.disabled = true; btn.textContent = '✨ 生成中...';
       try {
-        const res = await api('/api/memes/ai-fill', {
-          method: 'POST',
-          body: JSON.stringify({ term, meaning }),
-        });
+        const res = await api('/api/memes/ai-fill', { method: 'POST', body: JSON.stringify({ term, meaning }) });
         const d = res.item;
         if (d.meaning) document.getElementById('editMeaning').value = d.meaning;
         if (d.example_dialogue) document.getElementById('editDialogue').value = d.example_dialogue;
         renderTagCheckboxes('editSceneTags', state.meta.scene_tags, d.scene_tags);
         renderTagCheckboxes('editGenreTags', state.meta.genre_tags, d.genre_tags);
         showToast('已由 DeepSeek 自动补全');
-      } catch (e) {
-        showToast(e.message);
-      } finally {
-        btn.disabled = false; btn.textContent = '✨ AI 补全台词';
-      }
+      } catch (e) { showToast(e.message); }
+      finally { btn.disabled = false; btn.textContent = '✨ AI 补全例句'; }
     }
 
     async function saveMeme() {
@@ -843,7 +1867,6 @@
       if (!payload.term) { showToast('梗词不能为空'); return; }
       if (!payload.scene_tags.length) payload.scene_tags = ['吐槽无语'];
       if (!payload.genre_tags.length) payload.genre_tags = ['全题材通用'];
-
       try {
         if (id) {
           const res = await api(`/api/memes/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
@@ -853,41 +1876,55 @@
         } else {
           await api('/api/memes', { method: 'POST', body: JSON.stringify(payload) });
           closeModal('editModal');
-          await refreshAll();
+          await Promise.all([loadMemes(), loadStats()]);
         }
         showToast('保存成功');
-      } catch (e) {
-        showToast(e.message);
-      }
+      } catch (e) { showToast(e.message); }
     }
 
+    // ---------- Background Jobs & Imports ----------
+
     async function pollJobUntilDone(jobId) {
-      for (let i = 0; i < 120; i++) {
+      for (let i = 0; i < 150; i++) {
         await new Promise(r => setTimeout(r, 2000));
         const st = await api(`/api/tasks/status/${jobId}`);
-        if (st.status !== 'running') {
-          return st;
-        }
+        if (st.status !== 'running') return st;
       }
       return { status: 'running', summary: '任务仍在后台运行，稍后可在日志中查看结果' };
     }
 
-    async function triggerScrape() {
+    async function triggerScrape(mode = 'both') {
       const btn = document.getElementById('scrapeBtn');
-      btn.disabled = true; btn.textContent = '⏳ 后台抓热榜炼梗中...';
+      btn.disabled = true; btn.textContent = '⏳ 后台多平台采集中...';
       try {
-        const res = await api('/api/tasks/scrape', { method: 'POST' });
-        showToast(res.summary || '已启动后台任务');
+        const res = await api(`/api/tasks/scrape?mode=${mode}`, { method: 'POST' });
+        showToast(res.summary || '已启动后台采集');
         if (res.job_id) {
           const done = await pollJobUntilDone(res.job_id);
-          showToast(done.summary || '执行完成');
+          showToast(done.summary || '采集完成');
         }
         await refreshAll();
       } catch (e) {
         showToast(e.message);
       } finally {
-        btn.disabled = false; btn.textContent = '🔥 立即抓热榜炼梗';
+        btn.disabled = false; btn.textContent = '🔥 一键采集新闻+热梗';
       }
+    }
+
+    async function importSource(kind, btnId, defaultLabel) {
+      const btn = document.getElementById(btnId);
+      btn.disabled = true; btn.textContent = '⏳ 后台全量拉取中...';
+      try {
+        const path = kind === 'all' ? '/api/tasks/import-all' : `/api/tasks/import-${kind}?limit=0`;
+        const res = await api(path, { method: 'POST' });
+        showToast(res.summary || '已启动后台全量导入');
+        if (res.job_id) {
+          const done = await pollJobUntilDone(res.job_id);
+          showToast(done.summary || '导入完成');
+        }
+        await Promise.all([loadMemes(), loadStats(), loadLogs()]);
+      } catch (e) { showToast(e.message); }
+      finally { btn.disabled = false; btn.textContent = defaultLabel; }
     }
 
     async function openExportModal() {
@@ -897,28 +1934,49 @@
       if (genre) params.set('genre', genre);
       if (state.activeScene) params.set('scene', state.activeScene);
       if (src === 'classic' || src === 'trending') params.set('source_type', src);
-
-      try {
-        const md = await api(`/api/export/prompt?${params.toString()}`);
-        document.getElementById('exportTextarea').value = md;
-        openModal('exportModal');
-      } catch (e) {
-        showToast(e.message);
-      }
+      const md = await api(`/api/export/prompt?${params.toString()}`);
+      document.getElementById('exportTextarea').value = md;
+      openModal('exportModal');
     }
 
-    function copyExport() {
-      const txt = document.getElementById('exportTextarea').value;
-      navigator.clipboard.writeText(txt).then(() => showToast('已复制 Prompt，直接发给 AI 即可'));
+    // ---------- Settings & Platform Checkboxes ----------
+
+    function renderPlatformCheckboxes(enabledList) {
+      const set = new Set(enabledList || []);
+      const groups = {};
+      (state.meta.platform_catalog || []).forEach(p => {
+        if (!groups[p.group]) groups[p.group] = [];
+        groups[p.group].push(p);
+      });
+      const box = document.getElementById('platformCheckboxes');
+      box.innerHTML = Object.entries(groups).map(([gName, items]) => `
+        <div class="platform-group-title">${escapeHtml(gName)}</div>
+        <div class="checkbox-grid">
+          ${items.map(p => `
+            <label class="checkbox-chip">
+              <input type="checkbox" value="${p.id}" ${set.has(p.id) ? 'checked' : ''} />
+              ${escapeHtml(p.name)}
+            </label>
+          `).join('')}
+        </div>
+      `).join('');
     }
 
-    async function openSettingsModal() {
+    function setPlatformSelection(mode) {
+      const all = state.meta.platform_catalog || [];
+      const list = mode === 'all'
+        ? all.map(p => p.id)
+        : all.filter(p => p.default === 'true').map(p => p.id);
+      renderPlatformCheckboxes(list);
+    }
+
+    async function openSettingsModal(focusSection = '') {
       try {
         const s = await api('/api/settings');
+        renderPlatformCheckboxes(s.enabled_platforms || state.meta.enabled_platforms);
         document.getElementById('cfgLlmKey').value = '';
         document.getElementById('cfgLlmHint').textContent = s.llm_configured
-          ? `（已配置：${s.llm_api_key_masked}）`
-          : '（尚未配置）';
+          ? `（已配置：${s.llm_api_key_masked}）` : '（尚未配置）';
         document.getElementById('cfgBaseUrl').value = s.llm_base_url || 'https://api.deepseek.com';
         document.getElementById('cfgModel').value = s.llm_model || 'deepseek-chat';
         document.getElementById('cfgCronHour').value = s.scrape_cron_hour ?? 9;
@@ -926,13 +1984,21 @@
         document.getElementById('cfgDomain').value = s.public_domain || 'meme.cgzhm.top';
         document.getElementById('cfgApiKey').value = '';
         document.getElementById('cfgApiKeyHint').textContent = s.api_key_configured
-          ? `（已配置：${s.api_key_masked}）`
-          : '（未单独设置，默认复用管理密码）';
+          ? `（已配置：${s.api_key_masked}）` : '（未单独设置，默认复用管理密码）';
+        document.getElementById('cfgImgKey').value = '';
+        document.getElementById('cfgImgHint').textContent = s.image_configured
+          ? `（已配置：${s.image_api_key_masked}）` : '（未配置，默认仅使用内置 0 成本信息图卡片）';
+        document.getElementById('cfgImgUrl').value = s.image_base_url || 'https://api.siliconflow.cn/v1';
+        document.getElementById('cfgImgModel').value = s.image_model || 'Kwai-Kolors/Kolors';
+        document.getElementById('cfgAutoGen').checked = !!s.auto_generate_daily;
+        document.getElementById('cfgAutoReady').checked = !!s.auto_ready_daily;
+        document.getElementById('cfgWebhook').value = s.webhook_url || '';
         updateAiSnippet();
         openModal('settingsModal');
-      } catch (e) {
-        showToast(e.message);
-      }
+        if (focusSection === 'platforms') {
+          document.getElementById('platformPickerSection').scrollIntoView({ behavior: 'smooth' });
+        }
+      } catch (e) { showToast(e.message); }
     }
 
     function updateAiSnippet() {
@@ -940,9 +2006,10 @@
         .trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
       const key = document.getElementById('cfgApiKey').value.trim() || '<你的API_KEY>';
       document.getElementById('cfgAiSnippet').value =
-        `查梗检索: https://${domain}/api/memes?scene=吐槽无语&limit=15\n` +
-        `剧本素材: https://${domain}/api/export/prompt?genre=全题材通用&limit=20\n` +
-        `Header:   Authorization: Bearer ${key}`;
+        `1. 拉取待发布文章: GET  https://${domain}/api/articles/latest?status=ready\n` +
+        `2. 按平台拉队列:   GET  https://${domain}/api/articles?status=ready&platform=xiaohongshu\n` +
+        `3. 发完回写状态:   POST https://${domain}/api/articles/{id}/mark-published\n` +
+        `Header 鉴权:       Authorization: Bearer ${key}`;
     }
 
     function genRandomApiKey() {
@@ -951,11 +2018,17 @@
       for (let i = 0; i < 28; i++) out += chars[Math.floor(Math.random() * chars.length)];
       document.getElementById('cfgApiKey').value = out;
       updateAiSnippet();
-      showToast('已生成随机只读 Key，请记得点击保存并复制备份');
+      showToast('已生成随机 API_KEY，请记得保存并复制给发布 Agent');
     }
 
     async function saveSettings(silent = false) {
+      const enabledPlatforms = getCheckedValues('platformCheckboxes');
+      if (!enabledPlatforms.length) {
+        showToast('请至少勾选 1 个采集平台');
+        return false;
+      }
       const payload = {
+        enabled_platforms: enabledPlatforms,
         llm_base_url: document.getElementById('cfgBaseUrl').value.trim(),
         llm_model: document.getElementById('cfgModel').value.trim(),
         public_domain: document.getElementById('cfgDomain').value.trim(),
@@ -966,6 +2039,13 @@
       if (newKey) payload.llm_api_key = newKey;
       const newApiKey = document.getElementById('cfgApiKey').value.trim();
       if (newApiKey) payload.api_key = newApiKey;
+      const newImgKey = document.getElementById('cfgImgKey').value.trim();
+      if (newImgKey) payload.image_api_key = newImgKey;
+      payload.image_base_url = document.getElementById('cfgImgUrl').value.trim();
+      payload.image_model = document.getElementById('cfgImgModel').value.trim();
+      payload.auto_generate_daily = document.getElementById('cfgAutoGen').checked;
+      payload.auto_ready_daily = document.getElementById('cfgAutoReady').checked;
+      payload.webhook_url = document.getElementById('cfgWebhook').value.trim();
 
       try {
         await api('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
@@ -973,29 +2053,72 @@
         await loadStats();
         if (!silent) {
           closeModal('settingsModal');
-          showToast('配置已保存到数据库并立即生效');
+          showToast(`配置已保存（已启用 ${enabledPlatforms.length} 个采集平台）`);
         }
         return true;
-      } catch (e) {
-        showToast(e.message);
-        return false;
-      }
+      } catch (e) { showToast(e.message); return false; }
+    }
+
+    async function testWebhookSettings() {
+      const btn = document.getElementById('testWebhookBtn');
+      btn.disabled = true; btn.textContent = '⏳ 发送中...';
+      try {
+        const ok = await saveSettings(true);
+        if (!ok) return;
+        const res = await api('/api/settings/test-webhook', { method: 'POST' });
+        showToast(res.message || '通知已发送，请查看手机！');
+      } catch (e) { showToast(e.message); }
+      finally { btn.disabled = false; btn.textContent = '📨 测试通知'; }
     }
 
     async function testLlmSettings() {
       const btn = document.getElementById('testLlmBtn');
-      btn.disabled = true; btn.textContent = '⏳ 正在测试连接...';
+      btn.disabled = true; btn.textContent = '⏳ 测试连接中...';
       try {
         const ok = await saveSettings(true);
         if (!ok) return;
         const res = await api('/api/settings/test-llm', { method: 'POST' });
         showToast(res.message || 'DeepSeek 连接正常！');
         await openSettingsModal();
-      } catch (e) {
-        showToast(e.message);
-      } finally {
-        btn.disabled = false; btn.textContent = '🔌 保存并测试 Key 连通性';
-      }
+      } catch (e) { showToast(e.message); }
+      finally { btn.disabled = false; btn.textContent = '🔌 保存并测试 Key 连通性'; }
+    }
+
+    async function openAgentApiModal() {
+      let domain = 'meme.cgzhm.top';
+      try {
+        const s = await api('/api/settings');
+        if (s.public_domain) domain = s.public_domain.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      } catch {}
+      document.getElementById('agentApiTextarea').value =
+`【外部自动发布 Agent 接入协议】
+所有请求均需携带请求头：
+Authorization: Bearer <在「⚙️ 设置」中生成的 API_KEY>
+
+1. 获取最新 1 篇「待发布 (ready)」文章（推荐定时轮询）：
+   GET https://${domain}/api/articles/latest?status=ready&platform=xiaohongshu
+   （三大平台标识：xiaohongshu 小红书 | wechat 公众号 | toutiao 今日头条）
+
+   返回字段包含：
+   - id: 文章 ID
+   - title: 主标题
+   - alt_titles: 备选爆款标题数组
+   - content: 去 AI 味 Markdown / 纯文本正文
+   - html_content: 已按选定主题渲染好的内联富文本 HTML（公众号草稿箱 API / 头条编辑器可直接推送，无需二次排版！）
+   - theme: 当前排版主题（ba_sky / minimal_ink / magazine_red / emerald_tea）
+   - tags: 话题标签数组（发小红书/微博时自行拼 #）
+   - images: 配图 PNG 路径数组（拼接 https://${domain} 即可直接下载原图上传，例如 https://${domain}/api/media/art_1_0_cover.png）
+   - cover_prompt: 封面/配图提示词建议
+   - used_meme_terms: 文中用到的热梗列表
+
+2. 发布成功后，回写状态避免重复发布：
+   POST https://${domain}/api/articles/{id}/mark-published
+   Body JSON: {"published_url": "发布后的帖子链接（可留空）"}
+
+3. 如果发布 Agent 自己想现场查新闻或查热梗：
+   - 查今日新闻：GET https://${domain}/api/news?limit=20
+   - 查热梗库：  GET https://${domain}/api/memes?q=关键词&limit=20`;
+      openModal('agentApiModal');
     }
 
     async function openLogsModal() {
@@ -1012,46 +2135,24 @@
               <div class="log-item">
                 <div class="log-head">
                   <span class="${l.status === 'success' ? 'log-ok' : 'log-fail'}">[${escapeHtml(l.task_name)}] ${escapeHtml(l.status)}</span>
-                  <span style="color:var(--muted)">${escapeHtml(l.created_at)}</span>
+                  <span style="color:var(--ba-muted)">${escapeHtml(l.created_at)}</span>
                 </div>
                 <div>${escapeHtml(l.summary)}</div>
-                ${l.details ? `<div style="color:var(--muted);margin-top:4px;white-space:pre-wrap">${escapeHtml(l.details)}</div>` : ''}
-              </div>
-            `).join('')
-          : '<div style="color:var(--muted);font-size:13px">暂无任务运行记录</div>';
-      } catch (e) {
-        showToast(e.message);
-      }
-    }
-
-    async function importSource(kind, btnId, defaultLabel) {
-      const btn = document.getElementById(btnId);
-      btn.disabled = true; btn.textContent = '⏳ 后台全量拉取导入中...';
-      try {
-        const path = kind === 'all' ? '/api/tasks/import-all' : `/api/tasks/import-${kind}?limit=0`;
-        const res = await api(path, { method: 'POST' });
-        showToast(res.summary || '已启动后台全量导入');
-        if (res.job_id) {
-          const done = await pollJobUntilDone(res.job_id);
-          showToast(done.summary || '导入完成');
-        }
-        await refreshAll();
-        await loadLogs();
-      } catch (e) {
-        showToast(e.message);
-      } finally {
-        btn.disabled = false; btn.textContent = defaultLabel;
-      }
+                ${l.details ? `<div style="color:var(--ba-muted);margin-top:4px;white-space:pre-wrap">${escapeHtml(l.details)}</div>` : ''}
+              </div>`).join('')
+          : '<div style="color:var(--ba-muted);font-size:13px">暂无任务运行记录</div>';
+      } catch (e) { showToast(e.message); }
     }
 
     async function refreshAll() {
-      await Promise.all([loadStats(), loadMemes()]);
+      await Promise.all([loadStats(), loadNews(), loadArticles(), loadMemes(false)]);
+      renderPickedMemeChips();
     }
 
     async function bootstrap() {
       try {
         state.meta = await (await fetch('/api/meta')).json();
-        renderFilterControls();
+        initStaticDropdowns();
         if (state.meta.auth_required) {
           document.getElementById('logoutBtn').style.display = 'inline-flex';
         }

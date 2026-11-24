@@ -1,10 +1,15 @@
-"""Multi-platform Chinese hot-list scraper (Bilibili, Weibo, Zhihu, Douyin + optional DailyHotApi)."""
+"""Configurable multi-platform Chinese news & hot-list scraper.
+Supports 17 selectable platforms via DailyHotApi + built-in direct fallbacks.
+"""
 
+import json
 import logging
-from typing import Dict, List, Tuple
+import xml.etree.ElementTree as ET
+from typing import Dict, List, Optional, Tuple
 import httpx
 
-from app.config import settings
+from app.config import DEFAULT_ENABLED_PLATFORMS, PLATFORM_CATALOG, settings
+from app.db import get_all_app_settings
 
 logger = logging.getLogger(__name__)
 
@@ -17,33 +22,54 @@ HEADERS = {
     "Accept-Language": "zh-CN,zh;q=0.9",
 }
 
+PLATFORM_MAP = {p["id"]: p for p in PLATFORM_CATALOG}
 
-def _fetch_via_dailyhot(client: httpx.Client) -> Tuple[List[Dict[str, str]], List[str]]:
-    items: List[Dict[str, str]] = []
-    errors: List[str] = []
-    endpoints = [
-        ("bilibili", "B站"),
-        ("douyin", "抖音"),
-        ("weibo", "微博"),
-        ("zhihu", "知乎"),
-        ("tieba", "贴吧"),
-    ]
-    for path, label in endpoints:
-        url = f"{settings.DAILYHOT_API_URL}/{path}"
+
+def get_enabled_platforms(db_path: Optional[str] = None) -> List[str]:
+    saved = get_all_app_settings(db_path=db_path)
+    raw = saved.get("enabled_platforms")
+    if raw:
         try:
-            resp = client.get(url)
-            resp.raise_for_status()
-            data = resp.json().get("data") or []
-            for row in data[:20]:
-                title = (row.get("title") or "").strip()
-                if title:
-                    items.append({"platform": label, "title": title})
-        except Exception as e:
-            errors.append(f"DailyHotApi/{path}: {e}")
-    return items, errors
+            arr = json.loads(raw)
+            valid = [p for p in arr if p in PLATFORM_MAP]
+            if valid:
+                return valid
+        except Exception:
+            pass
+    return list(DEFAULT_ENABLED_PLATFORMS)
 
 
-def _fetch_bilibili(client: httpx.Client) -> List[Dict[str, str]]:
+def _fetch_one_via_dailyhot(
+    client: httpx.Client,
+    platform_id: str,
+    limit: int = 20,
+) -> List[Dict[str, str]]:
+    meta = PLATFORM_MAP.get(platform_id, {"name": platform_id, "kind": "both"})
+    url = f"{settings.DAILYHOT_API_URL}/{platform_id}"
+    resp = client.get(url)
+    resp.raise_for_status()
+    data = resp.json().get("data") or []
+    out: List[Dict[str, str]] = []
+    for row in data[:limit]:
+        title = (row.get("title") or "").strip()
+        if not title:
+            continue
+        out.append(
+            {
+                "platform_id": platform_id,
+                "platform": meta["name"],
+                "kind": meta["kind"],
+                "title": title,
+                "url": (row.get("url") or row.get("mobileUrl") or "").strip(),
+            }
+        )
+    return out
+
+
+# ---------- Built-in Direct Fallbacks (when DailyHotApi is not running) ----------
+
+
+def _direct_bilibili(client: httpx.Client) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     r1 = client.get("https://api.bilibili.com/x/web-interface/wbi/search/square?limit=25")
     if r1.status_code == 200:
@@ -51,75 +77,312 @@ def _fetch_bilibili(client: httpx.Client) -> List[Dict[str, str]]:
         for item in trending.get("list") or []:
             kw = (item.get("show_name") or item.get("keyword") or "").strip()
             if kw:
-                out.append({"platform": "B站", "title": kw})
+                out.append({"platform_id": "bilibili", "platform": "B站热门/热搜", "kind": "both", "title": kw, "url": ""})
     r2 = client.get("https://api.bilibili.com/x/web-interface/popular?ps=15&pn=1")
     if r2.status_code == 200:
         for item in (r2.json().get("data") or {}).get("list") or []:
             title = (item.get("title") or "").strip()
+            bvid = (item.get("bvid") or "").strip()
             if title:
-                out.append({"platform": "B站", "title": title})
+                out.append(
+                    {
+                        "platform_id": "bilibili",
+                        "platform": "B站热门/热搜",
+                        "kind": "both",
+                        "title": title,
+                        "url": f"https://www.bilibili.com/video/{bvid}" if bvid else "",
+                    }
+                )
     return out
 
 
-def _fetch_weibo(client: httpx.Client) -> List[Dict[str, str]]:
+def _direct_weibo(client: httpx.Client) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     r = client.get("https://weibo.com/ajax/side/hotSearch", headers={**HEADERS, "Referer": "https://weibo.com/"})
     if r.status_code == 200:
-        realtime = (r.json().get("data") or {}).get("realtime") or []
-        for item in realtime[:25]:
+        for item in ((r.json().get("data") or {}).get("realtime") or [])[:25]:
             word = (item.get("word") or item.get("note") or "").strip()
             if word:
-                out.append({"platform": "微博", "title": word})
+                out.append({"platform_id": "weibo", "platform": "微博热搜", "kind": "both", "title": word, "url": ""})
     return out
 
 
-def _fetch_douyin(client: httpx.Client) -> List[Dict[str, str]]:
+def _direct_douyin(client: httpx.Client) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     r = client.get("https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/")
     if r.status_code == 200:
         for item in (r.json().get("word_list") or [])[:25]:
             word = (item.get("word") or "").strip()
             if word:
-                out.append({"platform": "抖音", "title": word})
+                out.append({"platform_id": "douyin", "platform": "抖音热点", "kind": "both", "title": word, "url": ""})
     return out
 
 
-def _fetch_zhihu(client: httpx.Client) -> List[Dict[str, str]]:
+def _direct_zhihu(client: httpx.Client) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     r = client.get("https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=20")
     if r.status_code == 200:
         for item in (r.json().get("data") or [])[:20]:
-            title = ((item.get("target") or {}).get("title") or "").strip()
+            target = item.get("target") or {}
+            title = (target.get("title") or "").strip()
             if title:
-                out.append({"platform": "知乎", "title": title})
+                out.append(
+                    {
+                        "platform_id": "zhihu",
+                        "platform": "知乎热榜",
+                        "kind": "both",
+                        "title": title,
+                        "url": (target.get("url") or "").replace("api.zhihu.com/questions", "www.zhihu.com/question"),
+                    }
+                )
     return out
 
 
-def fetch_all_hot_topics(timeout: float = 15.0) -> Tuple[List[Dict[str, str]], List[str]]:
-    """Fetch trending topics across platforms. Returns (deduped_items, error_messages)."""
+def _direct_toutiao(client: httpx.Client) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    r = client.get("https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc")
+    if r.status_code == 200:
+        for item in (r.json().get("data") or [])[:20]:
+            title = (item.get("Title") or "").strip()
+            if title:
+                out.append(
+                    {
+                        "platform_id": "toutiao",
+                        "platform": "今日头条",
+                        "kind": "news",
+                        "title": title,
+                        "url": (item.get("Url") or "").strip(),
+                    }
+                )
+    return out
+
+
+def _direct_thepaper(client: httpx.Client) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    r = client.get("https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar")
+    if r.status_code == 200:
+        for item in ((r.json().get("data") or {}).get("hotNews") or [])[:20]:
+            title = (item.get("name") or "").strip()
+            cid = str(item.get("contId") or "").strip()
+            if title:
+                out.append(
+                    {
+                        "platform_id": "thepaper",
+                        "platform": "澎湃新闻",
+                        "kind": "news",
+                        "title": title,
+                        "url": f"https://www.thepaper.cn/newsDetail_forward_{cid}" if cid else "",
+                    }
+                )
+    return out
+
+
+def _direct_36kr(client: httpx.Client) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    r = client.post(
+        "https://gateway.36kr.com/api/mis/nav/home/nav/rank/hot",
+        json={"partner_id": "wap", "param": {"siteId": 1, "platformId": 2}},
+    )
+    if r.status_code == 200:
+        for item in ((r.json().get("data") or {}).get("hotRankList") or [])[:20]:
+            tm = item.get("templateMaterial") or {}
+            title = (tm.get("widgetTitle") or "").strip()
+            if title:
+                out.append({"platform_id": "36kr", "platform": "36氪快讯", "kind": "news", "title": title, "url": ""})
+    return out
+
+
+def _direct_baidu(client: httpx.Client) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    r = client.get("https://top.baidu.com/api/board?platform=wise&tab=realtime")
+    if r.status_code == 200:
+        cards = (r.json().get("data") or {}).get("cards") or []
+        if cards:
+            for item in (cards[0].get("content") or [])[:20]:
+                word = (item.get("word") or item.get("query") or "").strip()
+                if word:
+                    out.append(
+                        {
+                            "platform_id": "baidu",
+                            "platform": "百度热搜",
+                            "kind": "news",
+                            "title": word,
+                            "url": (item.get("url") or "").strip(),
+                        }
+                    )
+    return out
+
+
+def _parse_rss_or_atom(xml_text: str, platform_id: str, platform_name: str, limit: int = 18) -> List[Dict[str, str]]:
+    """Lightweight stdlib parser for RSS 2.0 and Atom XML feeds."""
+    out: List[Dict[str, str]] = []
+    root = ET.fromstring(xml_text)
+
+    # RSS 2.0: <channel><item>
+    items = root.findall(".//item")
+    if items:
+        for item in items[:limit]:
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            if title:
+                out.append(
+                    {
+                        "platform_id": platform_id,
+                        "platform": platform_name,
+                        "kind": "news",
+                        "title": title,
+                        "url": link,
+                    }
+                )
+        return out
+
+    # Atom: <entry>
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    entries = root.findall("atom:entry", ns) or root.findall(".//entry")
+    for entry in entries[:limit]:
+        title_el = entry.find("atom:title", ns)
+        if title_el is None:
+            title_el = entry.find("title")
+        link_el = entry.find("atom:link", ns)
+        if link_el is None:
+            link_el = entry.find("link")
+        title = (title_el.text or "").strip() if title_el is not None else ""
+        link = (link_el.attrib.get("href") or (link_el.text or "")).strip() if link_el is not None else ""
+        if title:
+            out.append(
+                {
+                    "platform_id": platform_id,
+                    "platform": platform_name,
+                    "kind": "news",
+                    "title": title,
+                    "url": link,
+                }
+            )
+    return out
+
+
+def _direct_hackernews(client: httpx.Client) -> List[Dict[str, str]]:
+    r = client.get("https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=20")
+    out: List[Dict[str, str]] = []
+    if r.status_code == 200:
+        for h in r.json().get("hits") or []:
+            title = (h.get("title") or "").strip()
+            url = (h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID', '')}").strip()
+            if title:
+                out.append(
+                    {
+                        "platform_id": "hackernews",
+                        "platform": "Hacker News",
+                        "kind": "news",
+                        "title": title,
+                        "url": url,
+                    }
+                )
+    return out
+
+
+def _direct_techcrunch(client: httpx.Client) -> List[Dict[str, str]]:
+    r = client.get("https://techcrunch.com/feed/")
+    return _parse_rss_or_atom(r.text, "techcrunch", "TechCrunch") if r.status_code == 200 else []
+
+
+def _direct_theverge(client: httpx.Client) -> List[Dict[str, str]]:
+    r = client.get("https://www.theverge.com/rss/index.xml")
+    return _parse_rss_or_atom(r.text, "theverge", "The Verge") if r.status_code == 200 else []
+
+
+def _direct_producthunt(client: httpx.Client) -> List[Dict[str, str]]:
+    r = client.get("https://www.producthunt.com/feed")
+    return _parse_rss_or_atom(r.text, "producthunt", "Product Hunt") if r.status_code == 200 else []
+
+
+def _direct_arstechnica(client: httpx.Client) -> List[Dict[str, str]]:
+    r = client.get("https://feeds.arstechnica.com/arstechnica/technology-lab")
+    return _parse_rss_or_atom(r.text, "arstechnica", "Ars Technica") if r.status_code == 200 else []
+
+
+def _direct_hf_papers(client: httpx.Client) -> List[Dict[str, str]]:
+    r = client.get("https://huggingface.co/api/daily_papers")
+    out: List[Dict[str, str]] = []
+    if r.status_code == 200:
+        for item in (r.json() or [])[:15]:
+            paper = item.get("paper") or {}
+            title = (item.get("title") or paper.get("title") or "").strip()
+            pid = (paper.get("id") or "").strip()
+            if title:
+                out.append(
+                    {
+                        "platform_id": "hf-papers",
+                        "platform": "Hugging Face AI论文",
+                        "kind": "news",
+                        "title": title,
+                        "url": f"https://huggingface.co/papers/{pid}" if pid else "",
+                    }
+                )
+    return out
+
+
+def _direct_arxiv_ai(client: httpx.Client) -> List[Dict[str, str]]:
+    r = client.get("https://rss.arxiv.org/rss/cs.AI")
+    if r.status_code == 200 and "<item>" in r.text:
+        return _parse_rss_or_atom(r.text, "arxiv-ai", "arXiv AI论文", limit=15)
+    r2 = client.get(
+        "https://export.arxiv.org/api/query?search_query=cat:cs.AI&sortBy=submittedDate&sortOrder=descending&max_results=15"
+    )
+    return _parse_rss_or_atom(r2.text, "arxiv-ai", "arXiv AI论文", limit=15) if r2.status_code == 200 else []
+
+
+DIRECT_FETCHERS = {
+    "bilibili": _direct_bilibili,
+    "weibo": _direct_weibo,
+    "douyin": _direct_douyin,
+    "zhihu": _direct_zhihu,
+    "toutiao": _direct_toutiao,
+    "thepaper": _direct_thepaper,
+    "36kr": _direct_36kr,
+    "baidu": _direct_baidu,
+    "hackernews": _direct_hackernews,
+    "techcrunch": _direct_techcrunch,
+    "theverge": _direct_theverge,
+    "producthunt": _direct_producthunt,
+    "arstechnica": _direct_arstechnica,
+    "hf-papers": _direct_hf_papers,
+    "arxiv-ai": _direct_arxiv_ai,
+}
+
+# Foreign sources always use built-in official APIs / RSS directly (DailyHotApi does not host them)
+DIRECT_ONLY_PLATFORMS = {"hackernews", "techcrunch", "theverge", "producthunt", "arstechnica", "hf-papers", "arxiv-ai"}
+
+
+def fetch_all_hot_topics(
+    platform_ids: Optional[List[str]] = None,
+    timeout: float = 15.0,
+) -> Tuple[List[Dict[str, str]], List[str]]:
+    """Fetch trending topics across all enabled platforms. Returns (deduped_items, error_messages)."""
+    selected = platform_ids or get_enabled_platforms()
     items: List[Dict[str, str]] = []
     errors: List[str] = []
 
     with httpx.Client(headers=HEADERS, timeout=timeout, follow_redirects=True) as client:
-        if settings.DAILYHOT_API_URL:
-            dh_items, dh_errors = _fetch_via_dailyhot(client)
-            items.extend(dh_items)
-            errors.extend(dh_errors)
-
-        if not items:
-            fetchers = [
-                ("B站", _fetch_bilibili),
-                ("抖音", _fetch_douyin),
-                ("微博", _fetch_weibo),
-                ("知乎", _fetch_zhihu),
-            ]
-            for name, fn in fetchers:
+        for pid in selected:
+            fetched: List[Dict[str, str]] = []
+            # 1. Prefer DailyHotApi for domestic platforms when configured
+            if settings.DAILYHOT_API_URL and pid not in DIRECT_ONLY_PLATFORMS:
                 try:
-                    items.extend(fn(client))
+                    fetched = _fetch_one_via_dailyhot(client, pid)
                 except Exception as e:
-                    msg = f"{name}抓取失败: {e}"
+                    errors.append(f"DailyHotApi/{pid}: {e}")
+
+            # 2. Automatic direct HTTP fallback for core platforms
+            if not fetched and pid in DIRECT_FETCHERS:
+                try:
+                    fetched = DIRECT_FETCHERS[pid](client)
+                except Exception as e:
+                    msg = f"{PLATFORM_MAP.get(pid, {}).get('name', pid)} 直连抓取失败: {e}"
                     logger.warning(msg)
                     errors.append(msg)
+
+            items.extend(fetched)
 
     # Deduplicate by title while preserving order
     seen = set()

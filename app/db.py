@@ -90,11 +90,66 @@ def init_db(db_path: Optional[str] = None) -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS daily_news (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL DEFAULT '',
+                angle TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT '社会热点',
+                source_platform TEXT NOT NULL DEFAULT '热榜',
+                source_url TEXT NOT NULL DEFAULT '',
+                heat_score INTEGER NOT NULL DEFAULT 80,
+                news_date TEXT NOT NULL,
+                is_selected INTEGER NOT NULL DEFAULT 0,
+                is_used INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(title, news_date)
+            );
+
+            CREATE TABLE IF NOT EXISTS articles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                article_date TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT 'xiaohongshu',
+                style TEXT NOT NULL DEFAULT 'casual_roast',
+                title TEXT NOT NULL,
+                alt_titles TEXT NOT NULL DEFAULT '[]',
+                content TEXT NOT NULL DEFAULT '',
+                html_content TEXT NOT NULL DEFAULT '',
+                theme TEXT NOT NULL DEFAULT 'ba_sky',
+                tags TEXT NOT NULL DEFAULT '[]',
+                cover_prompt TEXT NOT NULL DEFAULT '',
+                images TEXT NOT NULL DEFAULT '[]',
+                slides TEXT NOT NULL DEFAULT '[]',
+                used_news_ids TEXT NOT NULL DEFAULT '[]',
+                used_meme_terms TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'draft',
+                published_at TEXT NOT NULL DEFAULT '',
+                published_url TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_memes_source_type ON memes(source_type);
             CREATE INDEX IF NOT EXISTS idx_memes_heat ON memes(heat_score DESC);
             CREATE INDEX IF NOT EXISTS idx_memes_blocked ON memes(is_blocked);
+            CREATE INDEX IF NOT EXISTS idx_news_date ON daily_news(news_date DESC, heat_score DESC);
+            CREATE INDEX IF NOT EXISTS idx_articles_status ON articles(status, id DESC);
             """
         )
+        # Safe online migration for existing DBs upgrading from v2.0 -> v2.2
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(articles)").fetchall()}
+        if "images" not in cols:
+            conn.execute("ALTER TABLE articles ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")
+        if "slides" not in cols:
+            conn.execute("ALTER TABLE articles ADD COLUMN slides TEXT NOT NULL DEFAULT '[]'")
+        if "html_content" not in cols:
+            conn.execute("ALTER TABLE articles ADD COLUMN html_content TEXT NOT NULL DEFAULT ''")
+        if "theme" not in cols:
+            conn.execute("ALTER TABLE articles ADD COLUMN theme TEXT NOT NULL DEFAULT 'ba_sky'")
+        news_cols = {r[1] for r in conn.execute("PRAGMA table_info(daily_news)").fetchall()}
+        if "is_used" not in news_cols:
+            conn.execute("ALTER TABLE daily_news ADD COLUMN is_used INTEGER NOT NULL DEFAULT 0")
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
@@ -371,6 +426,7 @@ def set_app_settings(updates: Dict[str, str], db_path: Optional[str] = None) -> 
 
 
 def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
+    today = datetime.now().strftime("%Y-%m-%d")
     with get_conn(db_path) as conn:
         total = conn.execute("SELECT COUNT(*) FROM memes WHERE is_blocked = 0").fetchone()[0]
         classic = conn.execute(
@@ -383,6 +439,10 @@ def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
             "SELECT COUNT(*) FROM memes WHERE is_blocked = 0 AND is_pinned = 1"
         ).fetchone()[0]
         blocked = conn.execute("SELECT COUNT(*) FROM memes WHERE is_blocked = 1").fetchone()[0]
+        news_total = conn.execute("SELECT COUNT(*) FROM daily_news").fetchone()[0]
+        news_today = conn.execute("SELECT COUNT(*) FROM daily_news WHERE news_date = ?", (today,)).fetchone()[0]
+        articles_total = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+        articles_ready = conn.execute("SELECT COUNT(*) FROM articles WHERE status = 'ready'").fetchone()[0]
         last_log = conn.execute(
             "SELECT created_at, status, summary FROM task_logs ORDER BY id DESC LIMIT 1"
         ).fetchone()
@@ -392,5 +452,259 @@ def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
             "trending": trending,
             "pinned": pinned,
             "blocked": blocked,
+            "news_total": news_total,
+            "news_today": news_today,
+            "articles_total": articles_total,
+            "articles_ready": articles_ready,
+            "today": today,
             "last_task": dict(last_log) if last_log else None,
         }
+
+
+# ---------- Daily News CRUD ----------
+
+
+def upsert_news(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Dict[str, Any], bool]:
+    title = str(data.get("title") or "").strip()[:160]
+    news_date = str(data.get("news_date") or datetime.now().strftime("%Y-%m-%d")).strip()
+    summary = str(data.get("summary") or "").strip()[:500]
+    angle = str(data.get("angle") or "").strip()[:300]
+    category = str(data.get("category") or "社会热点").strip()[:30]
+    source_platform = str(data.get("source_platform") or "热榜").strip()[:40]
+    source_url = str(data.get("source_url") or "").strip()[:500]
+    heat_score = max(0, min(100, int(data.get("heat_score", 80))))
+    ts = now_iso()
+
+    with get_conn(db_path) as conn:
+        existing = conn.execute(
+            "SELECT * FROM daily_news WHERE title = ? AND news_date = ?",
+            (title, news_date),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                """
+                UPDATE daily_news
+                SET summary = CASE WHEN ? != '' THEN ? ELSE summary END,
+                    angle = CASE WHEN ? != '' THEN ? ELSE angle END,
+                    category = ?,
+                    source_platform = ?,
+                    source_url = CASE WHEN ? != '' THEN ? ELSE source_url END,
+                    heat_score = MAX(heat_score, ?),
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    summary, summary,
+                    angle, angle,
+                    category,
+                    source_platform,
+                    source_url, source_url,
+                    heat_score,
+                    ts,
+                    existing["id"],
+                ),
+            )
+            row = conn.execute("SELECT * FROM daily_news WHERE id = ?", (existing["id"],)).fetchone()
+            return dict(row), False
+
+        cur = conn.execute(
+            """
+            INSERT INTO daily_news (
+                title, summary, angle, category, source_platform, source_url,
+                heat_score, news_date, is_selected, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+            (title, summary, angle, category, source_platform, source_url, heat_score, news_date, ts, ts),
+        )
+        row = conn.execute("SELECT * FROM daily_news WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return dict(row), True
+
+
+def query_news(
+    q: str = "",
+    category: str = "",
+    news_date: str = "",
+    source_platform: str = "",
+    limit: int = 50,
+    offset: int = 0,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    where: List[str] = []
+    params: List[Any] = []
+    if category:
+        where.append("category = ?")
+        params.append(category)
+    if news_date:
+        where.append("news_date = ?")
+        params.append(news_date)
+    if source_platform:
+        where.append("source_platform LIKE ?")
+        params.append(f"%{source_platform}%")
+    if q.strip():
+        pat = f"%{q.strip()}%"
+        where.append("(title LIKE ? OR summary LIKE ? OR angle LIKE ?)")
+        params.extend([pat, pat, pat])
+    where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    with get_conn(db_path) as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM daily_news {where_sql}", params).fetchone()[0]
+        rows = conn.execute(
+            f"""
+            SELECT * FROM daily_news
+            {where_sql}
+            ORDER BY news_date DESC, heat_score DESC, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            params + [limit, offset],
+        ).fetchall()
+        dates = [
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT news_date FROM daily_news ORDER BY news_date DESC LIMIT 30"
+            ).fetchall()
+        ]
+    return {"total": total, "items": [dict(r) for r in rows], "dates": dates}
+
+
+def get_news_by_ids(ids: List[int], db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    if not ids:
+        return []
+    placeholders = ",".join("?" for _ in ids)
+    with get_conn(db_path) as conn:
+        rows = conn.execute(f"SELECT * FROM daily_news WHERE id IN ({placeholders})", ids).fetchall()
+        return [dict(r) for r in rows]
+
+
+def mark_news_used(ids: List[int], db_path: Optional[str] = None) -> int:
+    if not ids:
+        return 0
+    placeholders = ",".join("?" for _ in ids)
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            f"UPDATE daily_news SET is_used = 1, updated_at = ? WHERE id IN ({placeholders})",
+            [now_iso()] + [int(i) for i in ids],
+        )
+        return cur.rowcount
+
+
+def delete_news(news_id: int, db_path: Optional[str] = None) -> bool:
+    with get_conn(db_path) as conn:
+        return conn.execute("DELETE FROM daily_news WHERE id = ?", (news_id,)).rowcount > 0
+
+
+# ---------- Articles CRUD (for Social Media Publishing Agents) ----------
+
+
+def _article_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    for key in ("alt_titles", "tags", "used_news_ids", "used_meme_terms", "images", "slides"):
+        try:
+            d[key] = json.loads(d[key]) if isinstance(d[key], str) else (d[key] or [])
+        except Exception:
+            d[key] = []
+    return d
+
+
+def create_article(data: Dict[str, Any], db_path: Optional[str] = None) -> Dict[str, Any]:
+    ts = now_iso()
+    article_date = str(data.get("article_date") or datetime.now().strftime("%Y-%m-%d"))
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO articles (
+                article_date, platform, style, title, alt_titles, content, html_content, theme,
+                tags, cover_prompt, images, slides, used_news_ids, used_meme_terms,
+                status, published_at, published_url, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)
+            """,
+            (
+                article_date,
+                str(data.get("platform") or "xiaohongshu"),
+                str(data.get("style") or "casual_roast"),
+                str(data.get("title") or "未命名文章").strip(),
+                json.dumps(data.get("alt_titles") or [], ensure_ascii=False),
+                str(data.get("content") or "").strip(),
+                str(data.get("html_content") or "").strip(),
+                str(data.get("theme") or "ba_sky").strip(),
+                json.dumps(data.get("tags") or [], ensure_ascii=False),
+                str(data.get("cover_prompt") or "").strip(),
+                json.dumps(data.get("images") or [], ensure_ascii=False),
+                json.dumps(data.get("slides") or [], ensure_ascii=False),
+                json.dumps(data.get("used_news_ids") or [], ensure_ascii=False),
+                json.dumps(data.get("used_meme_terms") or [], ensure_ascii=False),
+                str(data.get("status") or "draft"),
+                ts,
+                ts,
+            ),
+        )
+        row = conn.execute("SELECT * FROM articles WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return _article_row_to_dict(row)
+
+
+def get_article(article_id: int, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+        return _article_row_to_dict(row) if row else None
+
+
+def update_article(article_id: int, patch: Dict[str, Any], db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    allowed = {
+        "platform", "style", "title", "alt_titles", "content", "html_content", "theme",
+        "tags", "cover_prompt", "images", "slides", "status", "published_at", "published_url",
+    }
+    sets: List[str] = []
+    vals: List[Any] = []
+    for k, v in patch.items():
+        if k not in allowed or v is None:
+            continue
+        if k in ("alt_titles", "tags", "images", "slides"):
+            v = json.dumps(v, ensure_ascii=False)
+        sets.append(f"{k} = ?")
+        vals.append(v)
+    if not sets:
+        return get_article(article_id, db_path)
+    sets.append("updated_at = ?")
+    vals.append(now_iso())
+    vals.append(article_id)
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE articles SET {', '.join(sets)} WHERE id = ?", vals)
+        row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+        return _article_row_to_dict(row) if row else None
+
+
+def query_articles(
+    status: str = "",
+    platform: str = "",
+    article_date: str = "",
+    limit: int = 30,
+    offset: int = 0,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    where: List[str] = []
+    params: List[Any] = []
+    if status:
+        where.append("status = ?")
+        params.append(status)
+    if platform:
+        where.append("platform = ?")
+        params.append(platform)
+    if article_date:
+        where.append("article_date = ?")
+        params.append(article_date)
+    where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    with get_conn(db_path) as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM articles {where_sql}", params).fetchone()[0]
+        rows = conn.execute(
+            f"""
+            SELECT * FROM articles
+            {where_sql}
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+            """,
+            params + [limit, offset],
+        ).fetchall()
+    return {"total": total, "items": [_article_row_to_dict(r) for r in rows]}
+
+
+def delete_article(article_id: int, db_path: Optional[str] = None) -> bool:
+    with get_conn(db_path) as conn:
+        return conn.execute("DELETE FROM articles WHERE id = ?", (article_id,)).rowcount > 0

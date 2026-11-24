@@ -1,32 +1,67 @@
-"""FastAPI application: REST API, auth, prompt export, and self-contained Web UI."""
+"""FastAPI application:
+Daily News + Internet Meme Library + Anti-AI-Flavor Article Studio + Publishing Agent API.
+"""
 
 import hashlib
 import hmac
+import io
+import json
 import threading
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.config import GENRE_TAGS, SCENE_TAGS, settings
+from app.config import (
+    GENRE_TAGS,
+    NEWS_CATEGORIES,
+    PLATFORM_CATALOG,
+    PLATFORM_NEWS_RULES,
+    SCENE_TAGS,
+    TARGET_PLATFORMS,
+    WRITING_STYLES,
+    settings,
+)
 from app.db import (
+    add_task_log,
+    create_article,
+    delete_article,
     delete_meme,
+    delete_news,
     get_all_app_settings,
+    get_article,
     get_meme,
+    get_news_by_ids,
     get_stats,
     init_db,
     list_task_logs,
+    mark_news_used,
+    now_iso,
+    query_articles,
     query_memes,
+    query_news,
     set_app_settings,
+    update_article,
     update_meme_by_id,
     upsert_meme,
+    upsert_news,
 )
-from app.extractor import generate_dialogue_for_term, get_runtime_llm_config, test_llm_connection
+from app.extractor import (
+    generate_dialogue_for_term,
+    generate_human_article,
+    get_runtime_llm_config,
+    select_news_for_platform,
+    test_llm_connection,
+)
+from app.formatter import LAYOUT_THEME_LIST, render_article_html
+from app.notifier import get_runtime_webhook_url, send_webhook_notification
 from app.importer import (
     import_ali_words_from_github,
     import_all_github_bases,
@@ -41,7 +76,9 @@ from app.scheduler import (
     start_scheduler,
     stop_scheduler,
 )
+from app.scraper import PLATFORM_MAP, get_enabled_platforms
 from app.seed_data import seed_initial_memes
+from app.visualizer import MEDIA_DIR, get_runtime_image_config, render_article_images
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -67,6 +104,7 @@ def verify_read_auth(
     x_admin_token: Optional[str] = Header(default=None),
     authorization: Optional[str] = Header(default=None),
 ) -> None:
+    """Allows Admin OR external AI / Publishing Agent Bearer API_KEY."""
     if not settings.ADMIN_PASSWORD:
         return
     expected_token = _make_admin_token(settings.ADMIN_PASSWORD)
@@ -86,6 +124,7 @@ def verify_admin_auth(
     x_admin_token: Optional[str] = Header(default=None),
     authorization: Optional[str] = Header(default=None),
 ) -> None:
+    """Strictly requires Admin credentials."""
     if not settings.ADMIN_PASSWORD:
         return
     expected_token = _make_admin_token(settings.ADMIN_PASSWORD)
@@ -101,7 +140,6 @@ def verify_admin_auth(
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    # Seed starter memes only if DB is completely empty
     if get_stats()["total"] == 0 and get_stats()["blocked"] == 0:
         seed_initial_memes()
     start_scheduler()
@@ -112,9 +150,9 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="AI 漫剧热梗知识库 (Meme KB)",
-    description="经典梗底库 + 每日全网热榜 DeepSeek 自动炼梗，专为 AI 漫剧剧本台词设计。",
-    version="1.0.0",
+    title="每日热梗 & 新闻 · 社媒内容工作台",
+    description="多平台每日新闻 + 网络热梗双采集，结合热梗库生成有人味的社媒文章，供外部发布 Agent 拉取发布。",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -127,248 +165,7 @@ app.add_middleware(
 )
 
 
-# ---------- Pydantic Schemas ----------
-
-
-class LoginReq(BaseModel):
-    password: str
-
-
-class MemeCreateReq(BaseModel):
-    term: str = Field(..., min_length=1, max_length=80)
-    scene_tags: List[str] = Field(default_factory=lambda: ["吐槽无语"])
-    genre_tags: List[str] = Field(default_factory=lambda: ["全题材通用"])
-    meaning: str = ""
-    example_dialogue: str = ""
-    source_type: str = "classic"
-    source_platform: str = "manual"
-    heat_score: int = Field(default=85, ge=0, le=100)
-    is_pinned: bool = False
-
-
-class MemeUpdateReq(BaseModel):
-    term: Optional[str] = None
-    scene_tags: Optional[List[str]] = None
-    genre_tags: Optional[List[str]] = None
-    meaning: Optional[str] = None
-    example_dialogue: Optional[str] = None
-    source_type: Optional[str] = None
-    source_platform: Optional[str] = None
-    heat_score: Optional[int] = Field(default=None, ge=0, le=100)
-    is_pinned: Optional[bool] = None
-    is_blocked: Optional[bool] = None
-
-
-class AiFillReq(BaseModel):
-    term: str = Field(..., min_length=1, max_length=80)
-    meaning: str = ""
-
-
-class BulkImportReq(BaseModel):
-    items: List[Dict[str, Any]]
-    source_platform: str = "custom_json"
-
-
-class SettingsUpdateReq(BaseModel):
-    llm_api_key: Optional[str] = None
-    llm_base_url: Optional[str] = None
-    llm_model: Optional[str] = None
-    api_key: Optional[str] = None
-    public_domain: Optional[str] = None
-    scrape_cron_hour: Optional[int] = Field(default=None, ge=0, le=23)
-    scrape_cron_minute: Optional[int] = Field(default=None, ge=0, le=59)
-
-
-# ---------- Routes ----------
-
-
-@app.get("/", include_in_schema=False)
-def index():
-    return FileResponse(STATIC_DIR / "index.html")
-
-
-@app.get("/api/health")
-def health():
-    return {"status": "ok", "service": "meme-kb"}
-
-
-@app.post("/api/auth/login")
-def login(req: LoginReq):
-    if not settings.ADMIN_PASSWORD:
-        return {"ok": True, "token": "", "auth_required": False}
-    if not hmac.compare_digest(req.password, settings.ADMIN_PASSWORD):
-        raise HTTPException(status_code=401, detail="密码错误")
-    return {"ok": True, "token": _make_admin_token(settings.ADMIN_PASSWORD), "auth_required": True}
-
-
-@app.get("/api/meta")
-def meta():
-    llm_cfg = get_runtime_llm_config()
-    hour, minute = get_runtime_cron_time()
-    return {
-        "scene_tags": SCENE_TAGS,
-        "genre_tags": GENRE_TAGS,
-        "auth_required": bool(settings.ADMIN_PASSWORD),
-        "llm_configured": bool(llm_cfg["api_key"]),
-        "llm_model": llm_cfg["model"],
-        "cron_schedule": f"{hour:02d}:{minute:02d} (Asia/Shanghai)",
-    }
-
-
-@app.get("/api/settings", dependencies=[Depends(verify_admin_auth)])
-def read_settings():
-    saved = get_all_app_settings()
-    llm_cfg = get_runtime_llm_config()
-    api_key = _get_runtime_api_key()
-    hour, minute = get_runtime_cron_time()
-    return {
-        "llm_configured": bool(llm_cfg["api_key"]),
-        "llm_api_key_masked": _mask_secret(llm_cfg["api_key"]),
-        "llm_base_url": llm_cfg["base_url"],
-        "llm_model": llm_cfg["model"],
-        "api_key_configured": bool(api_key),
-        "api_key_masked": _mask_secret(api_key),
-        "public_domain": saved.get("public_domain") or "meme.cgzhm.top",
-        "scrape_cron_hour": hour,
-        "scrape_cron_minute": minute,
-    }
-
-
-@app.put("/api/settings", dependencies=[Depends(verify_admin_auth)])
-def update_settings(req: SettingsUpdateReq):
-    updates: Dict[str, str] = {}
-    if req.llm_api_key is not None and req.llm_api_key.strip():
-        updates["llm_api_key"] = req.llm_api_key.strip()
-    if req.llm_base_url is not None and req.llm_base_url.strip():
-        updates["llm_base_url"] = req.llm_base_url.strip().rstrip("/")
-    if req.llm_model is not None and req.llm_model.strip():
-        updates["llm_model"] = req.llm_model.strip()
-    if req.api_key is not None and req.api_key.strip():
-        updates["api_key"] = req.api_key.strip()
-    if req.public_domain is not None and req.public_domain.strip():
-        updates["public_domain"] = req.public_domain.strip()
-    if req.scrape_cron_hour is not None:
-        updates["scrape_cron_hour"] = str(req.scrape_cron_hour)
-    if req.scrape_cron_minute is not None:
-        updates["scrape_cron_minute"] = str(req.scrape_cron_minute)
-
-    if updates:
-        set_app_settings(updates)
-        if "scrape_cron_hour" in updates or "scrape_cron_minute" in updates:
-            hour, minute = get_runtime_cron_time()
-            reschedule_daily_scrape(hour, minute)
-
-    return {"ok": True, "settings": read_settings()}
-
-
-@app.post("/api/settings/test-llm", dependencies=[Depends(verify_admin_auth)])
-def test_llm():
-    try:
-        res = test_llm_connection()
-        return {"ok": True, "message": f"连接成功！模型 {res['model']} 正常响应。"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"连接失败：{e}")
-
-
-@app.get("/api/stats", dependencies=[Depends(verify_read_auth)])
-def stats():
-    return get_stats()
-
-
-@app.get("/api/memes", dependencies=[Depends(verify_read_auth)])
-def list_memes(
-    q: str = Query(default="", description="关键词搜索"),
-    scene: str = Query(default="", description="情绪/场景标签"),
-    genre: str = Query(default="", description="漫剧题材标签"),
-    source_type: str = Query(default="", description="classic 或 trending"),
-    pinned_only: bool = Query(default=False),
-    blocked_only: bool = Query(default=False),
-    include_blocked: bool = Query(default=False),
-    limit: int = Query(default=48, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-):
-    return query_memes(
-        q=q,
-        scene=scene,
-        genre=genre,
-        source_type=source_type,
-        pinned_only=pinned_only,
-        blocked_only=blocked_only,
-        include_blocked=include_blocked,
-        limit=limit,
-        offset=offset,
-    )
-
-
-@app.get("/api/memes/{meme_id}", dependencies=[Depends(verify_read_auth)])
-def retrieve_meme(meme_id: int):
-    m = get_meme(meme_id)
-    if not m:
-        raise HTTPException(status_code=404, detail="未找到该热梗")
-    return m
-
-
-@app.post("/api/memes", dependencies=[Depends(verify_admin_auth)])
-def create_meme(req: MemeCreateReq):
-    meme, created = upsert_meme(req.model_dump())
-    return {"ok": True, "created": created, "item": meme}
-
-
-@app.patch("/api/memes/{meme_id}", dependencies=[Depends(verify_admin_auth)])
-def patch_meme(meme_id: int, req: MemeUpdateReq):
-    updated = update_meme_by_id(meme_id, req.model_dump(exclude_unset=True))
-    if not updated:
-        raise HTTPException(status_code=404, detail="未找到该热梗")
-    return {"ok": True, "item": updated}
-
-
-@app.delete("/api/memes/{meme_id}", dependencies=[Depends(verify_admin_auth)])
-def remove_meme(meme_id: int):
-    ok = delete_meme(meme_id)
-    if not ok:
-        raise HTTPException(status_code=404, detail="未找到该热梗")
-    return {"ok": True}
-
-
-@app.post("/api/memes/ai-fill", dependencies=[Depends(verify_admin_auth)])
-def ai_fill_meme(req: AiFillReq):
-    try:
-        data = generate_dialogue_for_term(req.term, req.meaning)
-        return {"ok": True, "item": data}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@app.get("/api/export/prompt", dependencies=[Depends(verify_read_auth)], response_class=PlainTextResponse)
-def export_prompt(
-    scene: str = Query(default=""),
-    genre: str = Query(default=""),
-    source_type: str = Query(default=""),
-    limit: int = Query(default=20, ge=1, le=60),
-):
-    """Export memes formatted as a ready-to-use Markdown prompt block for AI comic-drama scriptwriting."""
-    res = query_memes(scene=scene, genre=genre, source_type=source_type, limit=limit)
-    items = res["items"]
-    header_parts = ["【AI 漫剧台词热梗素材库】"]
-    if genre:
-        header_parts.append(f"题材：{genre}")
-    if scene:
-        header_parts.append(f"情绪场景：{scene}")
-    lines = [
-        " | ".join(header_parts),
-        "使用规则：写台词时请结合角色人设反差自然埋梗，每集 1~2 分钟精准使用 2~3 个即可，切忌强行堆砌。",
-        "",
-    ]
-    for idx, m in enumerate(items, 1):
-        tag_str = "、".join(m["scene_tags"])
-        badge = "🔥热榜" if m["source_type"] == "trending" else "⭐经典"
-        lines.append(f"{idx}. **{m['term']}**（{badge}｜{tag_str}）")
-        if m["meaning"]:
-            lines.append(f"   - 含义：{m['meaning']}")
-        if m["example_dialogue"]:
-            lines.append(f"   - 漫剧示范台词：{m['example_dialogue']}")
-    return "\n".join(lines)
-
+# ---------- Background Job Runner (Prevents Cloudflare 524 Timeout) ----------
 
 _jobs_lock = threading.Lock()
 _jobs: Dict[str, Dict[str, Any]] = {}
@@ -428,8 +225,7 @@ def _enqueue_job(
             "result": None,
         }
         _active_job_by_kind[kind] = job_id
-        # Keep recent 50 jobs in memory
-        if len(_jobs) > 50:
+        if len(_jobs) > 60:
             oldest = next(iter(_jobs))
             if oldest != job_id:
                 _jobs.pop(oldest, None)
@@ -445,13 +241,802 @@ def _enqueue_job(
     }
 
 
+# ---------- Pydantic Schemas ----------
+
+
+class LoginReq(BaseModel):
+    password: str
+
+
+class MemeCreateReq(BaseModel):
+    term: str = Field(..., min_length=1, max_length=80)
+    scene_tags: List[str] = Field(default_factory=lambda: ["吐槽无语"])
+    genre_tags: List[str] = Field(default_factory=lambda: ["全题材通用"])
+    meaning: str = ""
+    example_dialogue: str = ""
+    source_type: str = "classic"
+    source_platform: str = "manual"
+    heat_score: int = Field(default=85, ge=0, le=100)
+    is_pinned: bool = False
+
+
+class MemeUpdateReq(BaseModel):
+    term: Optional[str] = None
+    scene_tags: Optional[List[str]] = None
+    genre_tags: Optional[List[str]] = None
+    meaning: Optional[str] = None
+    example_dialogue: Optional[str] = None
+    source_type: Optional[str] = None
+    source_platform: Optional[str] = None
+    heat_score: Optional[int] = Field(default=None, ge=0, le=100)
+    is_pinned: Optional[bool] = None
+    is_blocked: Optional[bool] = None
+
+
+class AiFillReq(BaseModel):
+    term: str = Field(..., min_length=1, max_length=80)
+    meaning: str = ""
+
+
+class BulkImportReq(BaseModel):
+    items: List[Dict[str, Any]]
+    source_platform: str = "custom_json"
+
+
+class NewsCreateReq(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    category: str = "社会热点"
+    summary: str = ""
+    angle: str = ""
+    source_platform: str = "手动录入"
+    source_url: str = ""
+    heat_score: int = Field(default=85, ge=0, le=100)
+    news_date: Optional[str] = None
+
+
+class ArticleGenerateReq(BaseModel):
+    news_ids: List[int] = Field(default_factory=list)
+    meme_ids: List[int] = Field(default_factory=list)
+    auto_mix_meme_kb: bool = True
+    platform: str = "xiaohongshu"
+    style: str = "casual_roast"
+    extra_instruction: str = ""
+    auto_ready: bool = False
+
+
+class ArticleGenerateAllReq(BaseModel):
+    platforms: List[str] = Field(default_factory=lambda: ["xiaohongshu", "wechat", "toutiao"])
+    meme_ids: List[int] = Field(default_factory=list)
+    auto_mix_meme_kb: bool = True
+    style: str = "casual_roast"
+    extra_instruction: str = ""
+    auto_ready: bool = False
+
+
+class ArticleUpdateReq(BaseModel):
+    platform: Optional[str] = None
+    style: Optional[str] = None
+    theme: Optional[str] = None
+    title: Optional[str] = None
+    alt_titles: Optional[List[str]] = None
+    content: Optional[str] = None
+    tags: Optional[List[str]] = None
+    cover_prompt: Optional[str] = None
+    status: Optional[str] = None
+    published_url: Optional[str] = None
+
+
+class ArticleFormatReq(BaseModel):
+    theme: str = "ba_sky"
+    rerender_images: bool = False
+
+
+class ArticleSelectTitleReq(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    rerender_images: bool = True
+
+
+class MarkPublishedReq(BaseModel):
+    published_url: str = ""
+
+
+class IngestTopicItem(BaseModel):
+    platform: str = "海外科技"
+    platform_id: str = "overseas"
+    kind: str = "news"
+    title: str = Field(..., min_length=1, max_length=300)
+    url: str = ""
+
+
+class IngestTopicsReq(BaseModel):
+    topics: List[IngestTopicItem] = Field(..., min_length=1)
+    mode: str = "news"  # "news" | "meme" | "both"
+    source_label: str = "海外采集节点"
+
+
+class SettingsUpdateReq(BaseModel):
+    llm_api_key: Optional[str] = None
+    llm_base_url: Optional[str] = None
+    llm_model: Optional[str] = None
+    image_api_key: Optional[str] = None
+    image_base_url: Optional[str] = None
+    image_model: Optional[str] = None
+    api_key: Optional[str] = None
+    public_domain: Optional[str] = None
+    scrape_cron_hour: Optional[int] = Field(default=None, ge=0, le=23)
+    scrape_cron_minute: Optional[int] = Field(default=None, ge=0, le=59)
+    enabled_platforms: Optional[List[str]] = None
+    auto_generate_daily: Optional[bool] = None
+    auto_ready_daily: Optional[bool] = None
+    webhook_url: Optional[str] = None
+
+
+# ---------- Core & Meta Routes ----------
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/media/{filename}", include_in_schema=False)
+def serve_media(filename: str):
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="非法文件名")
+    path = MEDIA_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="配图不存在")
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "service": "meme-kb", "version": "2.0.0"}
+
+
+@app.post("/api/auth/login")
+def login(req: LoginReq):
+    if not settings.ADMIN_PASSWORD:
+        return {"ok": True, "token": "", "auth_required": False}
+    if not hmac.compare_digest(req.password, settings.ADMIN_PASSWORD):
+        raise HTTPException(status_code=401, detail="密码错误")
+    return {"ok": True, "token": _make_admin_token(settings.ADMIN_PASSWORD), "auth_required": True}
+
+
+@app.get("/api/meta")
+def meta():
+    llm_cfg = get_runtime_llm_config()
+    hour, minute = get_runtime_cron_time()
+    enabled = get_enabled_platforms()
+    return {
+        "scene_tags": SCENE_TAGS,
+        "genre_tags": GENRE_TAGS,
+        "news_categories": NEWS_CATEGORIES,
+        "platform_catalog": PLATFORM_CATALOG,
+        "enabled_platforms": enabled,
+        "target_platforms": TARGET_PLATFORMS,
+        "platform_news_rules": PLATFORM_NEWS_RULES,
+        "writing_styles": WRITING_STYLES,
+        "layout_themes": LAYOUT_THEME_LIST,
+        "auth_required": bool(settings.ADMIN_PASSWORD),
+        "llm_configured": bool(llm_cfg["api_key"]),
+        "llm_model": llm_cfg["model"],
+        "cron_schedule": f"{hour:02d}:{minute:02d} (Asia/Shanghai)",
+    }
+
+
+@app.get("/api/stats", dependencies=[Depends(verify_read_auth)])
+def stats():
+    return get_stats()
+
+
+# ---------- Online Settings ----------
+
+
+@app.get("/api/settings", dependencies=[Depends(verify_admin_auth)])
+def read_settings():
+    saved = get_all_app_settings()
+    llm_cfg = get_runtime_llm_config()
+    img_cfg = get_runtime_image_config()
+    api_key = _get_runtime_api_key()
+    hour, minute = get_runtime_cron_time()
+    return {
+        "llm_configured": bool(llm_cfg["api_key"]),
+        "llm_api_key_masked": _mask_secret(llm_cfg["api_key"]),
+        "llm_base_url": llm_cfg["base_url"],
+        "llm_model": llm_cfg["model"],
+        "image_configured": bool(img_cfg["api_key"]),
+        "image_api_key_masked": _mask_secret(img_cfg["api_key"]),
+        "image_base_url": img_cfg["base_url"],
+        "image_model": img_cfg["model"],
+        "api_key_configured": bool(api_key),
+        "api_key_masked": _mask_secret(api_key),
+        "public_domain": saved.get("public_domain") or "meme.cgzhm.top",
+        "scrape_cron_hour": hour,
+        "scrape_cron_minute": minute,
+        "enabled_platforms": get_enabled_platforms(),
+        "auto_generate_daily": saved.get("auto_generate_daily") == "true",
+        "auto_ready_daily": saved.get("auto_ready_daily") == "true",
+        "webhook_url": get_runtime_webhook_url(),
+    }
+
+
+@app.put("/api/settings", dependencies=[Depends(verify_admin_auth)])
+def update_settings(req: SettingsUpdateReq):
+    updates: Dict[str, str] = {}
+    if req.llm_api_key is not None and req.llm_api_key.strip():
+        updates["llm_api_key"] = req.llm_api_key.strip()
+    if req.llm_base_url is not None and req.llm_base_url.strip():
+        updates["llm_base_url"] = req.llm_base_url.strip().rstrip("/")
+    if req.llm_model is not None and req.llm_model.strip():
+        updates["llm_model"] = req.llm_model.strip()
+    if req.image_api_key is not None and req.image_api_key.strip():
+        updates["image_api_key"] = req.image_api_key.strip()
+    if req.image_base_url is not None and req.image_base_url.strip():
+        updates["image_base_url"] = req.image_base_url.strip().rstrip("/")
+    if req.image_model is not None and req.image_model.strip():
+        updates["image_model"] = req.image_model.strip()
+    if req.api_key is not None and req.api_key.strip():
+        updates["api_key"] = req.api_key.strip()
+    if req.public_domain is not None and req.public_domain.strip():
+        updates["public_domain"] = req.public_domain.strip()
+    if req.scrape_cron_hour is not None:
+        updates["scrape_cron_hour"] = str(req.scrape_cron_hour)
+    if req.scrape_cron_minute is not None:
+        updates["scrape_cron_minute"] = str(req.scrape_cron_minute)
+    if req.enabled_platforms is not None:
+        valid = [p for p in req.enabled_platforms if p in PLATFORM_MAP]
+        if valid:
+            updates["enabled_platforms"] = json.dumps(valid, ensure_ascii=False)
+    if req.auto_generate_daily is not None:
+        updates["auto_generate_daily"] = "true" if req.auto_generate_daily else "false"
+    if req.auto_ready_daily is not None:
+        updates["auto_ready_daily"] = "true" if req.auto_ready_daily else "false"
+    if req.webhook_url is not None:
+        updates["webhook_url"] = req.webhook_url.strip()
+
+    if updates:
+        set_app_settings(updates)
+        if "scrape_cron_hour" in updates or "scrape_cron_minute" in updates:
+            hour, minute = get_runtime_cron_time()
+            reschedule_daily_scrape(hour, minute)
+
+    return {"ok": True, "settings": read_settings()}
+
+
+@app.post("/api/settings/test-llm", dependencies=[Depends(verify_admin_auth)])
+def test_llm():
+    try:
+        res = test_llm_connection()
+        return {"ok": True, "message": f"连接成功！模型 {res['model']} 正常响应。"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"连接失败：{e}")
+
+
+@app.post("/api/settings/test-webhook", dependencies=[Depends(verify_admin_auth)])
+def test_webhook():
+    res = send_webhook_notification(
+        "Meme KB 通知测试",
+        "如果你在手机上收到这条消息，说明每日自动出稿提醒 Webhook 已经配置成功啦！",
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("message") or "通知发送失败")
+    return res
+
+
+# ---------- Daily News Routes ----------
+
+
+@app.get("/api/news", dependencies=[Depends(verify_read_auth)])
+def list_news(
+    q: str = Query(default=""),
+    category: str = Query(default=""),
+    news_date: str = Query(default=""),
+    source_platform: str = Query(default=""),
+    limit: int = Query(default=40, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    return query_news(
+        q=q,
+        category=category,
+        news_date=news_date,
+        source_platform=source_platform,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/news/smart-pick", dependencies=[Depends(verify_read_auth)])
+def smart_pick_news(
+    platform: str = Query(default="xiaohongshu", description="xiaohongshu / wechat / toutiao"),
+    limit: int = Query(default=6, ge=1, le=15),
+):
+    all_recent = query_news(limit=40)["items"]
+    picked = select_news_for_platform(all_recent, platform=platform, limit=limit)
+    return {"platform": platform, "items": picked, "ids": [n["id"] for n in picked]}
+
+
+@app.post("/api/news", dependencies=[Depends(verify_admin_auth)])
+def add_news(req: NewsCreateReq):
+    item, created = upsert_news(req.model_dump())
+    return {"ok": True, "created": created, "item": item}
+
+
+@app.delete("/api/news/{news_id}", dependencies=[Depends(verify_admin_auth)])
+def remove_news(news_id: int):
+    if not delete_news(news_id):
+        raise HTTPException(status_code=404, detail="未找到该新闻")
+    return {"ok": True}
+
+
+@app.post("/api/ingest/topics", dependencies=[Depends(verify_read_auth)])
+def ingest_remote_topics(req: IngestTopicsReq, background_tasks: BackgroundTasks):
+    """Receive raw hot topics pushed from an overseas worker server (auth via API_KEY) and distill via DeepSeek."""
+    raw_topics = [t.model_dump() for t in req.topics]
+
+    def _job() -> Dict[str, Any]:
+        today = datetime.now().strftime("%Y-%m-%d")
+        news_created = news_updated = 0
+        meme_created = meme_updated = 0
+        errors: List[str] = []
+
+        if req.mode in ("news", "both"):
+            try:
+                from app.extractor import extract_news_from_topics
+
+                news_items = extract_news_from_topics(raw_topics, news_date=today)
+                for n in news_items:
+                    _, is_new = upsert_news(n)
+                    if is_new:
+                        news_created += 1
+                    else:
+                        news_updated += 1
+            except Exception as e:
+                errors.append(f"DeepSeek 翻译提炼海外新闻失败: {e}")
+
+        if req.mode in ("meme", "both"):
+            try:
+                from app.extractor import extract_memes_from_topics
+
+                memes = extract_memes_from_topics(raw_topics)
+                for m in memes:
+                    _, is_new = upsert_meme(m)
+                    if is_new:
+                        meme_created += 1
+                    else:
+                        meme_updated += 1
+            except Exception as e:
+                errors.append(f"DeepSeek 提炼热梗失败: {e}")
+
+        ok = (news_created + news_updated + meme_created + meme_updated) > 0
+        summary = (
+            f"接收 [{req.source_label}] 上报 {len(raw_topics)} 条海外线索 → "
+            f"汉化入库新闻 +{news_created}（更新 {news_updated}）"
+            + (f"，热梗 +{meme_created}" if req.mode in ("meme", "both") else "")
+        )
+        if not ok and errors:
+            summary = f"[{req.source_label}] 上报处理失败：{errors[-1]}"
+        add_task_log("remote_ingest", "success" if ok else "failed", summary, details="\n".join(errors))
+        return {
+            "ok": ok,
+            "summary": summary,
+            "news_created": news_created,
+            "news_updated": news_updated,
+            "meme_created": meme_created,
+            "errors": errors,
+        }
+
+    return _enqueue_job(
+        background_tasks,
+        kind="remote_ingest",
+        start_summary=f"已收到 [{req.source_label}] 上报的 {len(raw_topics)} 条海外科技线索，正在后台由 DeepSeek 翻译入库...",
+        fn=_job,
+    )
+
+
+# ---------- Articles & Publishing Agent Queue Routes ----------
+
+
+def _ensure_article_html(art: Dict[str, Any]) -> Dict[str, Any]:
+    if art and not art.get("html_content") and art.get("content"):
+        html_out = render_article_html(art, theme_id=art.get("theme") or "ba_sky")
+        art = update_article(art["id"], {"html_content": html_out}) or {**art, "html_content": html_out}
+    return art
+
+
+@app.get("/api/articles", dependencies=[Depends(verify_read_auth)])
+def list_articles(
+    status: str = Query(default="", description="draft / ready / published / archived"),
+    platform: str = Query(default="", description="xiaohongshu / wechat / toutiao"),
+    article_date: str = Query(default=""),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    res = query_articles(
+        status=status,
+        platform=platform,
+        article_date=article_date,
+        limit=limit,
+        offset=offset,
+    )
+    res["items"] = [_ensure_article_html(a) for a in res["items"]]
+    return res
+
+
+@app.get("/api/articles/latest", dependencies=[Depends(verify_read_auth)])
+def latest_article_for_agent(
+    platform: str = Query(default="", description="可选：按目标平台筛选"),
+    status: str = Query(default="ready", description="默认只取 ready 待发布文章"),
+):
+    """Convenient single-call endpoint for external publishing agents."""
+    res = query_articles(status=status, platform=platform, limit=1, offset=0)
+    if not res["items"]:
+        return {"ok": True, "has_article": False, "item": None}
+    return {"ok": True, "has_article": True, "item": _ensure_article_html(res["items"][0])}
+
+
+@app.get("/api/articles/{article_id}", dependencies=[Depends(verify_read_auth)])
+def retrieve_article(article_id: int):
+    art = get_article(article_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="未找到该文章")
+    return _ensure_article_html(art)
+
+
+def _build_meme_pool(meme_ids: List[int], auto_mix_meme_kb: bool) -> List[Dict[str, Any]]:
+    selected_memes: List[Dict[str, Any]] = []
+    seen_terms = set()
+    for mid in meme_ids:
+        m = get_meme(mid)
+        if m and m["term"] not in seen_terms:
+            selected_memes.append(m)
+            seen_terms.add(m["term"])
+
+    if auto_mix_meme_kb:
+        for pool in (
+            query_memes(source_type="trending", limit=10)["items"],
+            query_memes(pinned_only=True, limit=10)["items"],
+            query_memes(limit=10)["items"],
+        ):
+            for m in pool:
+                if len(selected_memes) >= 24:
+                    break
+                if m["term"] not in seen_terms:
+                    selected_memes.append(m)
+                    seen_terms.add(m["term"])
+    return selected_memes
+
+
+@app.post("/api/articles/generate", dependencies=[Depends(verify_admin_auth)])
+def generate_article_job(req: ArticleGenerateReq, background_tasks: BackgroundTasks):
+    """Async DeepSeek article generation combining selected daily news + meme library."""
+
+    def _job() -> Dict[str, Any]:
+        news_items = get_news_by_ids(req.news_ids) if req.news_ids else []
+        if not news_items and not req.meme_ids:
+            all_recent = query_news(limit=40)["items"]
+            news_items = select_news_for_platform(all_recent, platform=req.platform, limit=6)
+
+        selected_memes = _build_meme_pool(req.meme_ids, req.auto_mix_meme_kb)
+
+        article_data = generate_human_article(
+            news_items=news_items,
+            meme_items=selected_memes,
+            platform=req.platform,
+            style=req.style,
+            extra_instruction=req.extra_instruction,
+        )
+        if req.auto_ready:
+            article_data["status"] = "ready"
+        article_data["theme"] = article_data.get("theme") or "ba_sky"
+        saved_art = create_article(article_data)
+        try:
+            imgs = render_article_images(saved_art, theme_id=saved_art.get("theme") or "ba_sky")
+            saved_art["images"] = imgs
+        except Exception:
+            imgs = []
+        html_out = render_article_html(saved_art, theme_id=saved_art.get("theme") or "ba_sky")
+        saved_art = update_article(saved_art["id"], {"images": imgs, "html_content": html_out}) or saved_art
+        if news_items:
+            mark_news_used([int(n["id"]) for n in news_items if n.get("id")])
+        summary = f"已生成文章《{saved_art['title']}》（{len(saved_art['content'])}字 / 配图 {len(saved_art.get('images') or [])} 张）"
+        add_task_log("generate_article", "success", summary, details=f"平台：{req.platform} | 风格：{req.style}")
+        return {"ok": True, "summary": summary, "article": saved_art}
+
+    return _enqueue_job(
+        background_tasks,
+        kind="generate_article",
+        start_summary="DeepSeek 正在结合热梗库撰写有人味的文章，请稍候...",
+        fn=_job,
+    )
+
+
+@app.post("/api/articles/generate-all", dependencies=[Depends(verify_admin_auth)])
+def generate_all_platforms_job(req: ArticleGenerateAllReq, background_tasks: BackgroundTasks):
+    """One-click batch generation for Xiaohongshu (gossip/fandom) + WeChat (AI/tech+hot) + Toutiao (all essence)."""
+
+    def _job() -> Dict[str, Any]:
+        all_recent = query_news(limit=40)["items"]
+        selected_memes = _build_meme_pool(req.meme_ids, req.auto_mix_meme_kb)
+        created_articles: List[Dict[str, Any]] = []
+        errors: List[str] = []
+
+        style_defaults = {
+            "xiaohongshu": req.style or "casual_roast",
+            "wechat": "sharp_comment" if req.style == "casual_roast" else req.style,
+            "toutiao": "briefing_fun" if req.style == "casual_roast" else req.style,
+        }
+
+        used_news_ids = set()
+        for plat in req.platforms:
+            try:
+                news_for_plat = select_news_for_platform(all_recent, platform=plat, limit=6, prefer_unused=True)
+                art_data = generate_human_article(
+                    news_items=news_for_plat,
+                    meme_items=selected_memes,
+                    platform=plat,
+                    style=style_defaults.get(plat, req.style),
+                    extra_instruction=req.extra_instruction,
+                )
+                if req.auto_ready:
+                    art_data["status"] = "ready"
+                art_data["theme"] = art_data.get("theme") or "ba_sky"
+                saved_art = create_article(art_data)
+                try:
+                    imgs = render_article_images(saved_art, theme_id=saved_art.get("theme") or "ba_sky")
+                    saved_art["images"] = imgs
+                except Exception:
+                    imgs = []
+                html_out = render_article_html(saved_art, theme_id=saved_art.get("theme") or "ba_sky")
+                saved_art = update_article(saved_art["id"], {"images": imgs, "html_content": html_out}) or saved_art
+                created_articles.append(saved_art)
+                for n in news_for_plat:
+                    if n.get("id"):
+                        used_news_ids.add(int(n["id"]))
+            except Exception as e:
+                errors.append(f"{plat}: {e}")
+
+        if used_news_ids:
+            mark_news_used(list(used_news_ids))
+
+        ok = len(created_articles) > 0
+        titles = " / ".join(f"《{a['title']}》" for a in created_articles)
+        summary = f"三平台一键生成完成（成功 {len(created_articles)}/{len(req.platforms)} 篇）：{titles}"
+        if not ok and errors:
+            summary = f"三平台批量生成失败：{errors[0]}"
+        add_task_log("generate_all", "success" if ok else "failed", summary, details="\n".join(errors))
+        return {"ok": ok, "summary": summary, "articles": created_articles, "errors": errors}
+
+    return _enqueue_job(
+        background_tasks,
+        kind="generate_all",
+        start_summary="DeepSeek 正在按三平台定位分别选题并生成小红书 / 公众号 / 今日头条三篇文章...",
+        fn=_job,
+    )
+
+
+@app.patch("/api/articles/{article_id}", dependencies=[Depends(verify_admin_auth)])
+def patch_article(article_id: int, req: ArticleUpdateReq):
+    patch = req.model_dump(exclude_unset=True)
+    if patch.get("status") == "published":
+        patch["published_at"] = now_iso()
+    updated = update_article(article_id, patch)
+    if not updated:
+        raise HTTPException(status_code=404, detail="未找到该文章")
+    if any(k in patch for k in ("content", "tags", "theme", "platform")):
+        html_out = render_article_html(updated, theme_id=updated.get("theme") or "ba_sky")
+        updated = update_article(article_id, {"html_content": html_out}) or updated
+    return {"ok": True, "item": updated}
+
+
+@app.post("/api/articles/{article_id}/format", dependencies=[Depends(verify_admin_auth)])
+def format_article_theme(article_id: int, req: ArticleFormatReq):
+    """Switch layout theme -> re-renders PNG cards (if requested) and WeChat/Toutiao inline HTML."""
+    art = get_article(article_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="未找到该文章")
+    art["theme"] = req.theme
+    patch: Dict[str, Any] = {"theme": req.theme}
+    if req.rerender_images:
+        imgs = render_article_images(art, include_ai_image=False, theme_id=req.theme)
+        art["images"] = imgs
+        patch["images"] = imgs
+    patch["html_content"] = render_article_html(art, theme_id=req.theme)
+    updated = update_article(article_id, patch)
+    return {"ok": True, "item": updated}
+
+
+@app.post("/api/articles/{article_id}/select-title", dependencies=[Depends(verify_admin_auth)])
+def select_alt_title(article_id: int, req: ArticleSelectTitleReq):
+    """One-click swap main title from alt_titles and auto-rerender cover PNG."""
+    art = get_article(article_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="未找到该文章")
+    old_title = art["title"]
+    new_title = req.title.strip()
+    alts = [t for t in (art.get("alt_titles") or []) if t != new_title]
+    if old_title and old_title != new_title:
+        alts.insert(0, old_title)
+    art["title"] = new_title
+    art["alt_titles"] = alts[:5]
+    patch: Dict[str, Any] = {"title": new_title, "alt_titles": art["alt_titles"]}
+    if req.rerender_images:
+        imgs = render_article_images(art, include_ai_image=False, theme_id=art.get("theme") or "ba_sky")
+        art["images"] = imgs
+        patch["images"] = imgs
+    patch["html_content"] = render_article_html(art, theme_id=art.get("theme") or "ba_sky")
+    updated = update_article(article_id, patch)
+    return {"ok": True, "item": updated}
+
+
+@app.get("/api/articles/{article_id}/images.zip", dependencies=[Depends(verify_read_auth)])
+def download_article_images_zip(article_id: int):
+    """Bundle all PNG social cards for an article into one downloadable ZIP archive."""
+    art = get_article(article_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="未找到该文章")
+    imgs = art.get("images") or []
+    if not imgs:
+        raise HTTPException(status_code=404, detail="该文章尚未生成配图")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for idx, url in enumerate(imgs, 1):
+            fname = url.split("/")[-1].split("?")[0]
+            fpath = MEDIA_DIR / fname
+            if fpath.is_file():
+                zf.write(fpath, arcname=f"{idx:02d}_{fname}")
+    buf.seek(0)
+    filename = f"article_{article_id}_{art.get('platform', 'post')}_images.zip"
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/articles/{article_id}/mark-published", dependencies=[Depends(verify_read_auth)])
+def mark_article_published(article_id: int, req: MarkPublishedReq):
+    """Allowed for external Publishing Agents using API_KEY to close the publish loop."""
+    updated = update_article(
+        article_id,
+        {
+            "status": "published",
+            "published_at": now_iso(),
+            "published_url": req.published_url.strip(),
+        },
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="未找到该文章")
+    return {"ok": True, "item": updated}
+
+
+@app.post("/api/articles/{article_id}/render-images", dependencies=[Depends(verify_admin_auth)])
+def rerender_article_images(article_id: int):
+    """Generate or re-render PNG social cards (+ optional AI illustration) and refresh inline HTML."""
+    art = get_article(article_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="未找到该文章")
+    imgs = render_article_images(art, theme_id=art.get("theme") or "ba_sky")
+    art["images"] = imgs
+    html_out = render_article_html(art, theme_id=art.get("theme") or "ba_sky")
+    updated = update_article(article_id, {"images": imgs, "html_content": html_out})
+    return {"ok": True, "images": imgs, "item": updated}
+
+
+@app.delete("/api/articles/{article_id}", dependencies=[Depends(verify_admin_auth)])
+def remove_article(article_id: int):
+    if not delete_article(article_id):
+        raise HTTPException(status_code=404, detail="未找到该文章")
+    return {"ok": True}
+
+
+# ---------- Meme Library Routes ----------
+
+
+@app.get("/api/memes", dependencies=[Depends(verify_read_auth)])
+def list_memes(
+    q: str = Query(default="", description="关键词搜索"),
+    scene: str = Query(default="", description="情绪/场景标签"),
+    genre: str = Query(default="", description="题材标签"),
+    source_type: str = Query(default="", description="classic 或 trending"),
+    pinned_only: bool = Query(default=False),
+    blocked_only: bool = Query(default=False),
+    include_blocked: bool = Query(default=False),
+    limit: int = Query(default=48, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    return query_memes(
+        q=q,
+        scene=scene,
+        genre=genre,
+        source_type=source_type,
+        pinned_only=pinned_only,
+        blocked_only=blocked_only,
+        include_blocked=include_blocked,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/memes/{meme_id}", dependencies=[Depends(verify_read_auth)])
+def retrieve_meme(meme_id: int):
+    m = get_meme(meme_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="未找到该热梗")
+    return m
+
+
+@app.post("/api/memes", dependencies=[Depends(verify_admin_auth)])
+def create_meme(req: MemeCreateReq):
+    meme, created = upsert_meme(req.model_dump())
+    return {"ok": True, "created": created, "item": meme}
+
+
+@app.patch("/api/memes/{meme_id}", dependencies=[Depends(verify_admin_auth)])
+def patch_meme(meme_id: int, req: MemeUpdateReq):
+    updated = update_meme_by_id(meme_id, req.model_dump(exclude_unset=True))
+    if not updated:
+        raise HTTPException(status_code=404, detail="未找到该热梗")
+    return {"ok": True, "item": updated}
+
+
+@app.delete("/api/memes/{meme_id}", dependencies=[Depends(verify_admin_auth)])
+def remove_meme(meme_id: int):
+    if not delete_meme(meme_id):
+        raise HTTPException(status_code=404, detail="未找到该热梗")
+    return {"ok": True}
+
+
+@app.post("/api/memes/ai-fill", dependencies=[Depends(verify_admin_auth)])
+def ai_fill_meme(req: AiFillReq):
+    try:
+        data = generate_dialogue_for_term(req.term, req.meaning)
+        return {"ok": True, "item": data}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/export/prompt", dependencies=[Depends(verify_read_auth)], response_class=PlainTextResponse)
+def export_prompt(
+    scene: str = Query(default=""),
+    genre: str = Query(default=""),
+    source_type: str = Query(default=""),
+    limit: int = Query(default=20, ge=1, le=60),
+):
+    """Export memes formatted as a ready-to-use Markdown prompt block."""
+    res = query_memes(scene=scene, genre=genre, source_type=source_type, limit=limit)
+    items = res["items"]
+    lines = [
+        "【网络热梗素材库】",
+        "使用规则：自然融入正文与吐槽，克制玩梗，切忌生硬堆砌。",
+        "",
+    ]
+    for idx, m in enumerate(items, 1):
+        tag_str = "、".join(m["scene_tags"])
+        badge = "🔥热榜" if m["source_type"] == "trending" else "⭐经典"
+        lines.append(f"{idx}. **{m['term']}**（{badge}｜{tag_str}）")
+        if m["meaning"]:
+            lines.append(f"   - 含义：{m['meaning']}")
+        if m["example_dialogue"]:
+            lines.append(f"   - 示范用法：{m['example_dialogue']}")
+    return "\n".join(lines)
+
+
+# ---------- Async Task Triggers ----------
+
+
 @app.post("/api/tasks/scrape", dependencies=[Depends(verify_admin_auth)])
-def trigger_scrape(background_tasks: BackgroundTasks):
+def trigger_scrape(
+    background_tasks: BackgroundTasks,
+    mode: str = Query(default="both", description="both / news / meme"),
+):
+    label_map = {"both": "每日新闻 + 热梗双通道", "news": "每日新闻", "meme": "每日热梗"}
     return _enqueue_job(
         background_tasks,
         kind="scrape",
-        start_summary="已启动后台热榜抓取与 DeepSeek 炼梗，完成后自动刷新...",
-        fn=run_daily_scrape_pipeline,
+        start_summary=f"已启动后台采集（{label_map.get(mode, '双通道')}），完成后自动刷新...",
+        fn=lambda: run_daily_scrape_pipeline(mode=mode),
     )
 
 
@@ -468,7 +1053,7 @@ def trigger_import_all(background_tasks: BackgroundTasks):
 @app.post("/api/tasks/import-chime", dependencies=[Depends(verify_admin_auth)])
 def trigger_import_chime(
     background_tasks: BackgroundTasks,
-    limit: int = Query(default=0, ge=0, le=5000, description="0 表示全量导入"),
+    limit: int = Query(default=0, ge=0, le=5000),
 ):
     return _enqueue_job(
         background_tasks,
@@ -481,7 +1066,7 @@ def trigger_import_chime(
 @app.post("/api/tasks/import-bilibili", dependencies=[Depends(verify_admin_auth)])
 def trigger_import_bilibili(
     background_tasks: BackgroundTasks,
-    limit: int = Query(default=0, ge=0, le=2000, description="0 表示全量导入"),
+    limit: int = Query(default=0, ge=0, le=2000),
 ):
     return _enqueue_job(
         background_tasks,
@@ -494,7 +1079,7 @@ def trigger_import_bilibili(
 @app.post("/api/tasks/import-ali-words", dependencies=[Depends(verify_admin_auth)])
 def trigger_import_ali_words(
     background_tasks: BackgroundTasks,
-    limit: int = Query(default=0, ge=0, le=2000, description="0 表示全量导入"),
+    limit: int = Query(default=0, ge=0, le=2000),
 ):
     return _enqueue_job(
         background_tasks,
@@ -504,6 +1089,12 @@ def trigger_import_ali_words(
     )
 
 
+@app.post("/api/tasks/import-json", dependencies=[Depends(verify_admin_auth)])
+def trigger_import_json(req: BulkImportReq):
+    created, updated = import_custom_items(req.items, source_platform=req.source_platform)
+    return {"ok": True, "created": created, "updated": updated}
+
+
 @app.get("/api/tasks/status/{job_id}", dependencies=[Depends(verify_read_auth)])
 def get_job_status(job_id: str):
     with _jobs_lock:
@@ -511,12 +1102,6 @@ def get_job_status(job_id: str):
     if not job:
         raise HTTPException(status_code=404, detail="任务记录不存在或已过期")
     return job
-
-
-@app.post("/api/tasks/import-json", dependencies=[Depends(verify_admin_auth)])
-def trigger_import_json(req: BulkImportReq):
-    created, updated = import_custom_items(req.items, source_platform=req.source_platform)
-    return {"ok": True, "created": created, "updated": updated}
 
 
 @app.get("/api/tasks/logs", dependencies=[Depends(verify_read_auth)])
