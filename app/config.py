@@ -124,8 +124,8 @@ TARGET_PLATFORMS = [
     {
         "id": "wechat_pic",
         "name": "公众号·贴图版",
-        "max_title_len": 30,
-        "desc": "小绿书贴图版：3:4 竖图卡片 (1080×1440) + 纯文字正文（标题≤30字）",
+        "max_title_len": 20,
+        "desc": "小绿书贴图版：3:4 竖图卡片 (1080×1440) + 纯文字正文（标题≤20字）",
     },
     {
         "id": "toutiao",
@@ -138,7 +138,7 @@ TARGET_PLATFORMS = [
 PLATFORM_TITLE_LIMITS = {
     "xiaohongshu": 20,
     "wechat": 30,
-    "wechat_pic": 30,
+    "wechat_pic": 20,
     "toutiao": 30,
 }
 

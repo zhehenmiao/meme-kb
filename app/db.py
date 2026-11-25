@@ -10,12 +10,14 @@ from app.dedup import (
     normalize_title,
     normalize_url,
     shanghai_date_offset,
+    shanghai_now,
     shanghai_today,
 )
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    """Return current Beijing time (Asia/Shanghai, UTC+8) formatted as YYYY-MM-DD HH:MM:SS."""
+    return shanghai_now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 @contextmanager
@@ -172,6 +174,16 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("ALTER TABLE daily_news ADD COLUMN is_used INTEGER NOT NULL DEFAULT 0")
         if "is_archived" not in news_cols:
             conn.execute("ALTER TABLE daily_news ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
+        # One-time migration: convert legacy UTC task_logs timestamps to Asia/Shanghai (+8h)
+        tz_migrated = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'migrated_logs_tz_v1'"
+        ).fetchone()
+        if not tz_migrated:
+            conn.execute("UPDATE task_logs SET created_at = datetime(created_at, '+8 hours')")
+            conn.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES ('migrated_logs_tz_v1', '1', ?)",
+                (now_iso(),),
+            )
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:

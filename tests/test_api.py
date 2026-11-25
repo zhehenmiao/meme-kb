@@ -389,7 +389,13 @@ def test_smart_platform_routing_and_batch_generate_all(client: TestClient, monke
     long_title = "这是一个超过三十个字的超级无敌长测试标题用来验证三大平台字数截断是否严格生效"
     assert len(clamp_title(long_title, "xiaohongshu")) <= 20
     assert len(clamp_title(long_title, "wechat")) == 30
+    assert len(clamp_title(long_title, "wechat_pic")) == 20
     assert len(clamp_title(long_title, "toutiao")) == 30
+
+    # Verify task_logs timestamp uses Asia/Shanghai (UTC+8) rather than UTC
+    from app.db import now_iso
+    from app.dedup import shanghai_now
+    assert now_iso()[:13] == shanghai_now().strftime("%Y-%m-%d %H")
 
     # Verify WeChat cover is exact 2.35:1 (1410x600) while Toutiao stays 16:9 (1280x720)
     wx_cover_resp = client.get(wx_art["images"][0])

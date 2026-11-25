@@ -1010,7 +1010,7 @@
     const PLATFORM_HINTS = {
       xiaohongshu: '选题规则：自动选「娱乐吃瓜 / 饭圈热点 / 生活奇闻 / 社会热事」，自动过滤硬核科技AI + 封面标题避敏脱敏',
       wechat: '选题规则：自动选「科技AI」为主 + 重磅财经国际热新闻（2.35:1 封面 + 微信精排 HTML，过滤纯饭圈）',
-      wechat_pic: '小绿书贴图版：AI科技 + 重磅热新闻，生成 3:4 竖版卡片 (1080×1440) + 100% 纯文字正文（标题≤30字）',
+      wechat_pic: '小绿书贴图版：AI科技 + 重磅热新闻，生成 3:4 竖版卡片 (1080×1440) + 100% 纯文字正文（标题≤20字）',
       toutiao: '选题规则：全板块（科技/社会/财经/国际/娱乐吃瓜）各取 1~2 条当日最高热度精华',
     };
 
@@ -1654,7 +1654,7 @@
       navigator.clipboard.writeText(txt).then(() => showToast('已复制标题、正文与话题标签'));
     }
 
-    const PLATFORM_TITLE_LIMITS = { xiaohongshu: 20, wechat: 30, wechat_pic: 30, toutiao: 30 };
+    const PLATFORM_TITLE_LIMITS = { xiaohongshu: 20, wechat: 30, wechat_pic: 20, toutiao: 30 };
 
     function updateEditTitleCounter() {
       const plat = document.getElementById('artEditPlatform').value || 'xiaohongshu';
@@ -2203,7 +2203,7 @@ Authorization: Bearer <在「⚙️ 设置」中生成的 API_KEY>
 
 1. 获取最新 1 篇「待发布 (ready)」文章（推荐定时轮询）：
    GET https://${domain}/api/articles/latest?status=ready&platform=xiaohongshu
-   （三大平台标识：xiaohongshu 小红书 | wechat 公众号 | toutiao 今日头条）
+   （四平台标识：xiaohongshu 小红书 | wechat 公众号 | wechat_pic 公众号贴图版 | toutiao 今日头条）
 
    返回字段包含：
    - id: 文章 ID
