@@ -1,10 +1,12 @@
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.config import settings
+from app.config import DATA_DIR, clamp_wechat_pic_content, ensure_ai_disclaimer, settings
 from app.dedup import (
     is_duplicate_news,
     normalize_title,
@@ -133,6 +135,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 slides TEXT NOT NULL DEFAULT '[]',
                 used_news_ids TEXT NOT NULL DEFAULT '[]',
                 used_meme_terms TEXT NOT NULL DEFAULT '[]',
+                pinned_comments TEXT NOT NULL DEFAULT '[]',
                 status TEXT NOT NULL DEFAULT 'draft',
                 published_at TEXT NOT NULL DEFAULT '',
                 published_url TEXT NOT NULL DEFAULT '',
@@ -169,6 +172,8 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("ALTER TABLE articles ADD COLUMN html_content TEXT NOT NULL DEFAULT ''")
         if "theme" not in cols:
             conn.execute("ALTER TABLE articles ADD COLUMN theme TEXT NOT NULL DEFAULT 'ba_sky'")
+        if "pinned_comments" not in cols:
+            conn.execute("ALTER TABLE articles ADD COLUMN pinned_comments TEXT NOT NULL DEFAULT '[]'")
         news_cols = {r[1] for r in conn.execute("PRAGMA table_info(daily_news)").fetchall()}
         if "is_used" not in news_cols:
             conn.execute("ALTER TABLE daily_news ADD COLUMN is_used INTEGER NOT NULL DEFAULT 0")
@@ -383,6 +388,73 @@ def query_memes(
         "total": total,
         "items": [_row_to_dict(r) for r in rows],
     }
+
+
+def query_random_memes(
+    source_type: str = "",
+    exclude_terms: Optional[set] = None,
+    min_heat: int = 60,
+    limit: int = 10,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Sample random unblocked memes (used to surface hidden gems from the 2,200+ classic library)."""
+    excluded = set(exclude_terms or ())
+    where = ["is_blocked = 0"]
+    params: List[Any] = []
+    if source_type:
+        where.append("source_type = ?")
+        params.append(source_type)
+    if min_heat > 0:
+        where.append("heat_score >= ?")
+        params.append(min_heat)
+    where_sql = "WHERE " + " AND ".join(where)
+    fetch_limit = max(limit * 3, limit + len(excluded) + 10)
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM memes {where_sql} ORDER BY RANDOM() LIMIT ?",
+            params + [min(fetch_limit, 200)],
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = _row_to_dict(r)
+        if d["term"] not in excluded:
+            out.append(d)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def get_recently_used_meme_terms(
+    days: int = 5,
+    platform: str = "",
+    db_path: Optional[str] = None,
+) -> set:
+    """Return set of meme terms already used in articles within the past N days (optionally per platform)."""
+    if days <= 0:
+        return set()
+    cutoff = shanghai_date_offset(max(0, days - 1))
+    where = ["article_date >= ?"]
+    params: List[Any] = [cutoff]
+    if platform:
+        where.append("platform = ?")
+        params.append(platform)
+    where_sql = "WHERE " + " AND ".join(where)
+    used: set = set()
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT used_meme_terms FROM articles {where_sql} ORDER BY id DESC LIMIT 120",
+            params,
+        ).fetchall()
+    for r in rows:
+        try:
+            terms = json.loads(r[0]) if isinstance(r[0], str) else (r[0] or [])
+            for t in terms:
+                ts = str(t or "").strip()
+                if ts:
+                    used.add(ts)
+        except Exception:
+            continue
+    return used
 
 
 def decay_trending_heat(db_path: Optional[str] = None) -> int:
@@ -842,7 +914,7 @@ def delete_news(news_id: int, db_path: Optional[str] = None) -> bool:
 
 def _article_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     d = dict(row)
-    for key in ("alt_titles", "tags", "used_news_ids", "used_meme_terms", "images", "slides"):
+    for key in ("alt_titles", "tags", "used_news_ids", "used_meme_terms", "images", "slides", "pinned_comments"):
         try:
             d[key] = json.loads(d[key]) if isinstance(d[key], str) else (d[key] or [])
         except Exception:
@@ -858,9 +930,9 @@ def create_article(data: Dict[str, Any], db_path: Optional[str] = None) -> Dict[
             """
             INSERT INTO articles (
                 article_date, platform, style, title, alt_titles, content, html_content, theme,
-                tags, cover_prompt, images, slides, used_news_ids, used_meme_terms,
+                tags, cover_prompt, images, slides, used_news_ids, used_meme_terms, pinned_comments,
                 status, published_at, published_url, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)
             """,
             (
                 article_date,
@@ -868,7 +940,11 @@ def create_article(data: Dict[str, Any], db_path: Optional[str] = None) -> Dict[
                 str(data.get("style") or "casual_roast"),
                 str(data.get("title") or "未命名文章").strip(),
                 json.dumps(data.get("alt_titles") or [], ensure_ascii=False),
-                str(data.get("content") or "").strip(),
+                (
+                    clamp_wechat_pic_content(str(data.get("content") or "").strip())
+                    if str(data.get("platform") or "") == "wechat_pic"
+                    else ensure_ai_disclaimer(str(data.get("content") or "").strip())
+                ),
                 str(data.get("html_content") or "").strip(),
                 str(data.get("theme") or "ba_sky").strip(),
                 json.dumps(data.get("tags") or [], ensure_ascii=False),
@@ -877,6 +953,7 @@ def create_article(data: Dict[str, Any], db_path: Optional[str] = None) -> Dict[
                 json.dumps(data.get("slides") or [], ensure_ascii=False),
                 json.dumps(data.get("used_news_ids") or [], ensure_ascii=False),
                 json.dumps(data.get("used_meme_terms") or [], ensure_ascii=False),
+                json.dumps(data.get("pinned_comments") or [], ensure_ascii=False),
                 str(data.get("status") or "draft"),
                 ts,
                 ts,
@@ -895,14 +972,14 @@ def get_article(article_id: int, db_path: Optional[str] = None) -> Optional[Dict
 def update_article(article_id: int, patch: Dict[str, Any], db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
     allowed = {
         "platform", "style", "title", "alt_titles", "content", "html_content", "theme",
-        "tags", "cover_prompt", "images", "slides", "status", "published_at", "published_url",
+        "tags", "cover_prompt", "images", "slides", "pinned_comments", "status", "published_at", "published_url",
     }
     sets: List[str] = []
     vals: List[Any] = []
     for k, v in patch.items():
         if k not in allowed or v is None:
             continue
-        if k in ("alt_titles", "tags", "images", "slides"):
+        if k in ("alt_titles", "tags", "images", "slides", "pinned_comments"):
             v = json.dumps(v, ensure_ascii=False)
         sets.append(f"{k} = ?")
         vals.append(v)
@@ -957,3 +1034,111 @@ def query_articles(
 def delete_article(article_id: int, db_path: Optional[str] = None) -> bool:
     with get_conn(db_path) as conn:
         return conn.execute("DELETE FROM articles WHERE id = ?", (article_id,)).rowcount > 0
+
+
+# ---------- Ops Maintenance: Rolling Online SQLite Backup & Orphan Media Cleanup ----------
+
+
+def backup_database(
+    keep_last: int = 7,
+    backup_dir: Optional[Path] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Perform a WAL-safe online SQLite backup into data/backups/ and keep the latest N daily snapshots."""
+    src_path = Path(db_path or settings.DB_PATH)
+    bdir = Path(backup_dir) if backup_dir is not None else (src_path.parent / "backups")
+    bdir.mkdir(parents=True, exist_ok=True)
+    today = shanghai_today()
+    dst_path = bdir / f"meme_kb_{today}.db"
+
+    src_conn = sqlite3.connect(str(src_path))
+    dst_conn = sqlite3.connect(str(dst_path))
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+    # Rolling retention: keep latest `keep_last` backups sorted by filename descending
+    backups = sorted(bdir.glob("meme_kb_*.db"), key=lambda p: p.name, reverse=True)
+    pruned = 0
+    for old_file in backups[max(1, keep_last) :]:
+        try:
+            old_file.unlink()
+            pruned += 1
+        except Exception:
+            continue
+
+    kept = backups[: max(1, keep_last)]
+    return {
+        "backup_file": dst_path.name,
+        "backup_size_kb": round(dst_path.stat().st_size / 1024, 1) if dst_path.exists() else 0.0,
+        "kept_count": len(kept),
+        "pruned_count": pruned,
+    }
+
+
+def cleanup_orphan_media(
+    max_age_days: int = 30,
+    media_dir: Optional[Path] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Delete unreferenced PNG files older than max_age_days from data/media (never deletes images referenced by any article)."""
+    mdir = Path(media_dir) if media_dir is not None else (DATA_DIR / "media")
+    if not mdir.is_dir():
+        return {"removed_files": 0, "freed_kb": 0.0}
+
+    referenced: set = set()
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT images FROM articles").fetchall()
+    for r in rows:
+        try:
+            imgs = json.loads(r[0]) if isinstance(r[0], str) else (r[0] or [])
+            for url in imgs:
+                fname = str(url).split("/")[-1].split("?")[0].strip()
+                if fname:
+                    referenced.add(fname)
+        except Exception:
+            continue
+
+    cutoff_ts = time.time() - max(0, max_age_days) * 86400
+    removed = 0
+    freed_bytes = 0
+    for fpath in mdir.glob("*.png"):
+        if fpath.name in referenced:
+            continue
+        try:
+            st = fpath.stat()
+            if st.st_mtime <= cutoff_ts:
+                freed_bytes += st.st_size
+                fpath.unlink()
+                removed += 1
+        except Exception:
+            continue
+    return {"removed_files": removed, "freed_kb": round(freed_bytes / 1024, 1)}
+
+
+def get_maintenance_status(
+    db_path: Optional[str] = None,
+    media_dir: Optional[Path] = None,
+    backup_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    src_path = Path(db_path or settings.DB_PATH)
+    mdir = Path(media_dir) if media_dir is not None else (DATA_DIR / "media")
+    bdir = Path(backup_dir) if backup_dir is not None else (src_path.parent / "backups")
+
+    db_size_mb = round(src_path.stat().st_size / (1024 * 1024), 2) if src_path.exists() else 0.0
+    media_files = list(mdir.glob("*.png")) if mdir.is_dir() else []
+    media_size_mb = round(sum(f.stat().st_size for f in media_files) / (1024 * 1024), 2) if media_files else 0.0
+    backup_files = sorted(bdir.glob("meme_kb_*.db"), key=lambda p: p.name, reverse=True) if bdir.is_dir() else []
+
+    return {
+        "db_size_mb": db_size_mb,
+        "media_count": len(media_files),
+        "media_size_mb": media_size_mb,
+        "backup_count": len(backup_files),
+        "latest_backups": [
+            {"name": f.name, "size_kb": round(f.stat().st_size / 1024, 1)}
+            for f in backup_files[:7]
+        ],
+    }

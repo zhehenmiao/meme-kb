@@ -717,8 +717,8 @@
         <input type="text" id="artEditTitle" oninput="updateEditTitleCounter()" />
       </div>
       <div class="form-group">
-        <label>正文内容（可直接发布）</label>
-        <textarea id="artEditContent" rows="13" style="line-height:1.7"></textarea>
+        <label>正文内容（可直接发布） <span id="artEditContentCount" style="font-weight:700;margin-left:6px"></span></label>
+        <textarea id="artEditContent" rows="13" style="line-height:1.7" oninput="updateEditContentCounter()"></textarea>
       </div>
       <div class="filter-row">
         <div class="form-group" style="flex:1.4">
@@ -804,6 +804,18 @@
               次（自动补漏并翻倍覆盖热榜，已抓内容自动去重）
             </label>
           </div>
+          <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center">
+            <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px">
+              🔥 热梗避重冷却：经典底库
+              <input type="number" id="cfgMemeCoolClassic" min="0" max="30" value="5" style="width:64px;padding:4px 8px" />
+              天
+            </label>
+            <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px">
+              热榜新梗（同平台）
+              <input type="number" id="cfgMemeCoolTrending" min="0" max="14" value="2" style="width:64px;padding:4px 8px" />
+              天（0 = 不冷却，自动按新闻语境捞梗）
+            </label>
+          </div>
           <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
             <input type="checkbox" id="cfgAutoGen" style="accent-color:var(--ba-blue)" />
             每日定时采集完成后，自动生成小红书 + 公众号 + 今日头条三篇文章（严格只用当天新料 + 3天语义避重）
@@ -830,6 +842,20 @@
             <input type="text" id="cfgWebhook" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
             <button type="button" id="testWebhookBtn" onclick="testWebhookSettings()" style="white-space:nowrap">📨 测试通知</button>
           </div>
+        </div>
+      </div>
+
+      <div class="form-group" style="background:var(--ba-blue-soft);padding:13px 14px;border-radius:14px;border:1px solid #CFE9FF">
+        <div style="font-size:12px;font-weight:800;color:var(--ba-navy);margin-bottom:8px">
+          🏷️ 账号专属水印 & 写稿人设（防搬运 + 打造固定博主辨识度）
+        </div>
+        <div class="form-group" style="margin-bottom:8px">
+          <label>封面 / 配图底部水印署名（留空默认「@阿喵冲浪日记」）</label>
+          <input type="text" id="cfgWatermark" maxlength="40" placeholder="@阿喵冲浪日记" />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label>账号专属人设 / 口头禅 / 固定结尾引导（可选，DeepSeek 写稿自动贴合）</label>
+          <textarea id="cfgPersona" rows="2" placeholder="例如：熬夜冲浪的毒舌打工人，喜欢用自嘲语气，结尾习惯抛一个轻松的二选一互动问题"></textarea>
         </div>
       </div>
 
@@ -891,6 +917,10 @@
         <div class="preview-meta" id="previewArtMeta"></div>
         <div id="previewArtCover" style="margin-bottom:14px"></div>
         <div id="previewHtmlBody"></div>
+      </div>
+      <div id="previewPinnedBox" style="display:none;margin-top:12px;background:#FFF9EE;padding:10px 12px;border-radius:12px;border:1px solid #F3D9A4">
+        <div style="font-size:11px;font-weight:700;color:#9A6208;margin-bottom:6px">💬 评论区置顶神评（发完贴 1 分钟内抢沙发置顶，点击即复制）：</div>
+        <div id="previewPinnedList" style="display:flex;flex-direction:column;gap:6px"></div>
       </div>
       <div class="modal-footer" style="justify-content:space-between">
         <label style="font-size:12px;color:var(--ba-navy);font-weight:600;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
@@ -959,6 +989,7 @@
       </h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         <button class="btn-hot" id="allBtn" onclick="importSource('all', 'allBtn', '⚡ 一键全量导入三大 GitHub 底库')">⚡ 一键全量导入三大 GitHub 底库</button>
+        <button id="maintBtn" onclick="runMaintenanceNow()">💾 备份数据库 & 清理旧图</button>
         <button onclick="loadLogs()">🔄 刷新日志</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
@@ -1413,15 +1444,25 @@
         const imgs = a.images || [];
         const charCount = (a.content || '').replace(/\s+/g, '').length;
         const ts = encodeURIComponent(a.updated_at || '');
+        const qr = a.quality_report || { level: 'green', score: 100, issues: [] };
+        const qBadge = qr.level === 'green'
+          ? `<span class="badge" style="background:#E8FBF2;color:#11875A" title="AI味/敏感词/字数/声明体检全部通过">🟢 质检 ${qr.score}</span>`
+          : `<span class="badge" style="background:#FFF4DB;color:#B26A00" title="${escapeHtml((qr.issues || []).join('；'))}">🟡 质检 ${qr.score}</span>`;
+        const pinnedList = a.pinned_comments || [];
         return `
         <article class="card ${a.status === 'ready' ? 'ready-card' : ''}" data-article-id="${a.id}">
           <div class="card-head">
             <div class="card-title">${escapeHtml(a.title)}</div>
             <div class="badges">
+              ${qBadge}
               ${statusBadgeHtml(a.status)}
               <span class="badge badge-classic">${escapeHtml(PLATFORM_LABELS[a.platform] || a.platform)}</span>
             </div>
           </div>
+          ${qr.level !== 'green' && (qr.issues || []).length ? `
+            <div style="font-size:11px;color:#9A5B00;background:#FFF8E6;border:1px solid #F5DA9A;border-radius:9px;padding:6px 10px;margin-bottom:8px">
+              ⚠️ 发前体检提示：${escapeHtml(qr.issues.join(' ｜ '))}
+            </div>` : ''}
           ${(a.used_meme_terms || []).length ? `
             <div class="card-tags">
               ${a.used_meme_terms.map(t => `<span class="mini-tag pink">🔥 ${escapeHtml(t)}</span>`).join('')}
@@ -1431,6 +1472,14 @@
               ${imgs.map(u => `<img class="img-thumb" src="${escapeHtml(u)}?v=${ts}" alt="配图" onclick="openLightbox('${escapeHtml(u)}?v=${ts}')" title="点击查看大图与下载" />`).join('')}
             </div>` : ''}
           <div class="article-preview">${escapeHtml(a.content)}</div>
+          ${pinnedList.length ? `
+            <div style="margin:8px 0;padding:8px 10px;border-radius:11px;background:#FFFBF0;border:1px dashed #EED190;font-size:12px">
+              <div style="font-weight:700;color:#9A6208;margin-bottom:4px">💬 置顶神评备选（点击直接复制抢沙发）：</div>
+              ${pinnedList.map((c, ci) => `
+                <div onclick="copyPinnedComment(${a.id}, ${ci})" style="cursor:pointer;padding:4px 6px;border-radius:7px;color:var(--ba-navy);line-height:1.45;transition:background .15s" onmouseover="this.style.background='#FFF1CE'" onmouseout="this.style.background='transparent'" title="点击复制这条评论">
+                  ${ci + 1}. ${escapeHtml(c)}
+                </div>`).join('')}
+            </div>` : ''}
           ${(a.tags || []).length ? `
             <div class="card-tags">
               ${a.tags.map(t => `<span class="mini-tag genre">#${escapeHtml(t)}</span>`).join('')}
@@ -1478,6 +1527,8 @@
         { id: 'minimal_ink', name: '极简高级灰' },
         { id: 'magazine_red', name: '红白杂志风' },
         { id: 'emerald_tea', name: '清新抹茶绿' },
+        { id: 'memo_note', name: '📝 备忘录手记风' },
+        { id: 'bold_poster', name: '⚡ 黑底黄字大字报' },
       ];
       const curTheme = a.theme || 'ba_sky';
       document.getElementById('previewThemeBar').innerHTML =
@@ -1517,6 +1568,18 @@
         coverBox.innerHTML = '';
       }
       document.getElementById('previewHtmlBody').innerHTML = a.html_content || `<p>${escapeHtml(a.content)}</p>`;
+
+      const pinned = a.pinned_comments || [];
+      const pinBox = document.getElementById('previewPinnedBox');
+      if (pinned.length) {
+        pinBox.style.display = 'block';
+        document.getElementById('previewPinnedList').innerHTML = pinned.map((c, ci) => `
+          <button class="btn-sm" style="text-align:left;justify-content:flex-start;white-space:normal;line-height:1.45" onclick="copyPinnedComment(${a.id}, ${ci})">
+            📋 ${ci + 1}. ${escapeHtml(c)}
+          </button>`).join('');
+      } else {
+        pinBox.style.display = 'none';
+      }
 
       // Platform-smart action buttons (avoid copying HTML for Xiaohongshu)
       const actBox = document.getElementById('previewActionBtns');
@@ -1654,6 +1717,13 @@
       navigator.clipboard.writeText(txt).then(() => showToast('已复制标题、正文与话题标签'));
     }
 
+    function copyPinnedComment(id, idx) {
+      const a = findArticleById(id);
+      const txt = (a && a.pinned_comments || [])[idx];
+      if (!txt) return;
+      navigator.clipboard.writeText(txt).then(() => showToast('✅ 已复制置顶神评，发完贴立刻去抢沙发吧！'));
+    }
+
     const PLATFORM_TITLE_LIMITS = { xiaohongshu: 20, wechat: 30, wechat_pic: 20, toutiao: 30 };
 
     function updateEditTitleCounter() {
@@ -1664,6 +1734,20 @@
       if (!el) return;
       el.textContent = `（${curLen} / ${maxLen} 字）`;
       el.style.color = curLen > maxLen ? '#D94F73' : 'var(--ba-blue)';
+    }
+
+    function updateEditContentCounter() {
+      const plat = document.getElementById('artEditPlatform').value || 'xiaohongshu';
+      const curLen = (document.getElementById('artEditContent').value || '').trim().length;
+      const el = document.getElementById('artEditContentCount');
+      if (!el) return;
+      if (plat === 'wechat_pic') {
+        el.textContent = `（${curLen} / 1050 字上限，推荐 ~1020 字）`;
+        el.style.color = curLen > 1050 ? '#D94F73' : 'var(--ba-blue)';
+      } else {
+        el.textContent = `（${curLen} 字）`;
+        el.style.color = 'var(--ba-muted)';
+      }
     }
 
     function openArticleEdit(id) {
@@ -1677,6 +1761,7 @@
       document.getElementById('artEditStatus').value = a.status || 'draft';
       document.getElementById('artEditCover').value = a.cover_prompt || '';
       updateEditTitleCounter();
+      updateEditContentCounter();
       openModal('articleEditModal');
     }
 
@@ -2083,6 +2168,8 @@
         document.getElementById('cfgModel').value = s.llm_model || 'deepseek-chat';
         document.getElementById('cfgScrapeTimes').value = s.scrape_times || '08:30, 12:30, 18:30';
         document.getElementById('cfgScrapeRuns').value = s.scrape_runs_per_trigger ?? 2;
+        document.getElementById('cfgMemeCoolClassic').value = s.meme_cooldown_classic_days ?? 5;
+        document.getElementById('cfgMemeCoolTrending').value = s.meme_cooldown_trending_days ?? 2;
         document.getElementById('cfgDelayMin').value = s.auto_gen_delay_minutes ?? 5;
         document.getElementById('cfgOnlyLastSlot').checked = s.auto_gen_only_last_slot !== false;
         document.getElementById('cfgDomain').value = s.public_domain || 'meme.cgzhm.top';
@@ -2097,6 +2184,8 @@
         document.getElementById('cfgAutoGen').checked = !!s.auto_generate_daily;
         document.getElementById('cfgAutoReady').checked = !!s.auto_ready_daily;
         document.getElementById('cfgWebhook').value = s.webhook_url || '';
+        document.getElementById('cfgWatermark').value = s.account_watermark || '';
+        document.getElementById('cfgPersona').value = s.account_persona || '';
         updateAiSnippet();
         openModal('settingsModal');
         if (focusSection === 'platforms') {
@@ -2138,6 +2227,8 @@
         public_domain: document.getElementById('cfgDomain').value.trim(),
         scrape_times: document.getElementById('cfgScrapeTimes').value.trim(),
         scrape_runs_per_trigger: parseInt(document.getElementById('cfgScrapeRuns').value || '2', 10),
+        meme_cooldown_classic_days: parseInt(document.getElementById('cfgMemeCoolClassic').value || '5', 10),
+        meme_cooldown_trending_days: parseInt(document.getElementById('cfgMemeCoolTrending').value || '2', 10),
         auto_gen_delay_minutes: parseInt(document.getElementById('cfgDelayMin').value || '5', 10),
         auto_gen_only_last_slot: document.getElementById('cfgOnlyLastSlot').checked,
       };
@@ -2152,6 +2243,8 @@
       payload.auto_generate_daily = document.getElementById('cfgAutoGen').checked;
       payload.auto_ready_daily = document.getElementById('cfgAutoReady').checked;
       payload.webhook_url = document.getElementById('cfgWebhook').value.trim();
+      payload.account_watermark = document.getElementById('cfgWatermark').value.trim();
+      payload.account_persona = document.getElementById('cfgPersona').value.trim();
 
       try {
         await api('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
@@ -2216,6 +2309,8 @@ Authorization: Bearer <在「⚙️ 设置」中生成的 API_KEY>
    - images: 配图 PNG 路径数组（拼接 https://${domain} 即可直接下载原图上传，例如 https://${domain}/api/media/art_1_0_cover.png）
    - cover_prompt: 封面/配图提示词建议
    - used_meme_terms: 文中用到的热梗列表
+   - pinned_comments: 3 条备选「作者置顶首评」数组（发完贴顺手自动抢沙发置顶，拉升冷启动互动率！）
+   - quality_report: 发前合规与去 AI 味体检报告（level: green/yellow, score, issues）
 
 2. 发布成功后，回写状态避免重复发布：
    POST https://${domain}/api/articles/{id}/mark-published
@@ -2324,6 +2419,19 @@ Authorization: Bearer <在「⚙️ 设置」中生成的 API_KEY>
     async function openLogsModal() {
       openModal('logsModal');
       await loadLogs();
+    }
+
+    async function runMaintenanceNow() {
+      const btn = document.getElementById('maintBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在备份与清理...'; }
+      try {
+        const res = await api('/api/maintenance/run', { method: 'POST' });
+        showToast(res.summary || '备份与清理完成');
+        await loadLogs();
+      } catch (e) { showToast(e.message); }
+      finally {
+        if (btn) { btn.disabled = false; btn.textContent = '💾 备份数据库 & 清理旧图'; }
+      }
     }
 
     async function loadLogs() {

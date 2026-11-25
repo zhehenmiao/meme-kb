@@ -27,11 +27,15 @@ from app.config import (
     SCENE_TAGS,
     TARGET_PLATFORMS,
     WRITING_STYLES,
+    ensure_ai_disclaimer,
+    has_ai_disclaimer,
     settings,
 )
 from app.db import (
     add_task_log,
     archive_expired_content,
+    backup_database,
+    cleanup_orphan_media,
     create_article,
     deduplicate_active_news,
     delete_article,
@@ -40,6 +44,7 @@ from app.db import (
     get_all_app_settings,
     get_archive_by_date,
     get_article,
+    get_maintenance_status,
     get_meme,
     get_news_by_ids,
     get_recent_news_records,
@@ -62,9 +67,13 @@ from app.db import (
 )
 from app.dedup import filter_unseen_raw_topics, is_duplicate_news, shanghai_today
 from app.extractor import (
+    build_smart_meme_pool,
+    evaluate_article_quality,
     generate_dialogue_for_term,
     generate_human_article,
+    get_runtime_account_profile,
     get_runtime_llm_config,
+    get_runtime_meme_cooldown_config,
     select_news_for_platform,
     test_llm_connection,
 )
@@ -89,7 +98,7 @@ from app.scheduler import (
     start_scheduler,
     stop_scheduler,
 )
-from app.scraper import PLATFORM_MAP, get_enabled_platforms
+from app.scraper import PLATFORM_MAP, enrich_news_items_with_body, get_enabled_platforms
 from app.seed_data import seed_initial_memes
 from app.visualizer import MEDIA_DIR, get_runtime_image_config, render_article_images
 
@@ -382,6 +391,10 @@ class SettingsUpdateReq(BaseModel):
     scrape_runs_per_trigger: Optional[int] = Field(default=None, ge=1, le=5)
     auto_gen_delay_minutes: Optional[int] = Field(default=None, ge=0, le=120)
     auto_gen_only_last_slot: Optional[bool] = None
+    meme_cooldown_classic_days: Optional[int] = Field(default=None, ge=0, le=30)
+    meme_cooldown_trending_days: Optional[int] = Field(default=None, ge=0, le=14)
+    account_watermark: Optional[str] = None
+    account_persona: Optional[str] = None
     enabled_platforms: Optional[List[str]] = None
     auto_generate_daily: Optional[bool] = None
     auto_ready_daily: Optional[bool] = None
@@ -459,6 +472,8 @@ def read_settings():
     img_cfg = get_runtime_image_config()
     api_key = _get_runtime_api_key()
     times = get_runtime_scrape_times()
+    cool_cfg = get_runtime_meme_cooldown_config()
+    profile = get_runtime_account_profile()
     first_h, first_m = times[0]
     return {
         "llm_configured": bool(llm_cfg["api_key"]),
@@ -478,6 +493,10 @@ def read_settings():
         "scrape_runs_per_trigger": get_runtime_scrape_runs(),
         "auto_gen_delay_minutes": get_runtime_delay_minutes(),
         "auto_gen_only_last_slot": saved.get("auto_gen_only_last_slot", "true") != "false",
+        "meme_cooldown_classic_days": cool_cfg["meme_cooldown_classic_days"],
+        "meme_cooldown_trending_days": cool_cfg["meme_cooldown_trending_days"],
+        "account_watermark": profile["account_watermark"],
+        "account_persona": profile["account_persona"],
         "enabled_platforms": get_enabled_platforms(),
         "auto_generate_daily": saved.get("auto_generate_daily") == "true",
         "auto_ready_daily": saved.get("auto_ready_daily") == "true",
@@ -521,6 +540,14 @@ def update_settings(req: SettingsUpdateReq):
         updates["auto_gen_delay_minutes"] = str(req.auto_gen_delay_minutes)
     if req.auto_gen_only_last_slot is not None:
         updates["auto_gen_only_last_slot"] = "true" if req.auto_gen_only_last_slot else "false"
+    if req.meme_cooldown_classic_days is not None:
+        updates["meme_cooldown_classic_days"] = str(req.meme_cooldown_classic_days)
+    if req.meme_cooldown_trending_days is not None:
+        updates["meme_cooldown_trending_days"] = str(req.meme_cooldown_trending_days)
+    if req.account_watermark is not None:
+        updates["account_watermark"] = req.account_watermark.strip()[:40]
+    if req.account_persona is not None:
+        updates["account_persona"] = req.account_persona.strip()[:300]
     if req.enabled_platforms is not None:
         valid = [p for p in req.enabled_platforms if p in PLATFORM_MAP]
         if valid:
@@ -709,9 +736,19 @@ def ingest_remote_topics(req: IngestTopicsReq, background_tasks: BackgroundTasks
 
 
 def _ensure_article_html(art: Dict[str, Any]) -> Dict[str, Any]:
-    if art and not art.get("html_content") and art.get("content"):
+    if not art or not art.get("content"):
+        return art
+    patch: Dict[str, Any] = {}
+    if not has_ai_disclaimer(art["content"]):
+        art["content"] = ensure_ai_disclaimer(art["content"])
+        patch["content"] = art["content"]
+    if not art.get("html_content") or "content" in patch or not has_ai_disclaimer(art.get("html_content") or ""):
         html_out = render_article_html(art, theme_id=art.get("theme") or "ba_sky")
-        art = update_article(art["id"], {"html_content": html_out}) or {**art, "html_content": html_out}
+        art["html_content"] = html_out
+        patch["html_content"] = html_out
+    if patch:
+        art = update_article(art["id"], patch) or art
+    art["quality_report"] = evaluate_article_quality(art)
     return art
 
 
@@ -754,33 +791,9 @@ def retrieve_article(article_id: int):
     return _ensure_article_html(art)
 
 
-def _build_meme_pool(meme_ids: List[int], auto_mix_meme_kb: bool) -> List[Dict[str, Any]]:
-    selected_memes: List[Dict[str, Any]] = []
-    seen_terms = set()
-    for mid in meme_ids:
-        m = get_meme(mid)
-        if m and m["term"] not in seen_terms:
-            selected_memes.append(m)
-            seen_terms.add(m["term"])
-
-    if auto_mix_meme_kb:
-        for pool in (
-            query_memes(source_type="trending", limit=10)["items"],
-            query_memes(pinned_only=True, limit=10)["items"],
-            query_memes(limit=10)["items"],
-        ):
-            for m in pool:
-                if len(selected_memes) >= 24:
-                    break
-                if m["term"] not in seen_terms:
-                    selected_memes.append(m)
-                    seen_terms.add(m["term"])
-    return selected_memes
-
-
 @app.post("/api/articles/generate", dependencies=[Depends(verify_admin_auth)])
 def generate_article_job(req: ArticleGenerateReq, background_tasks: BackgroundTasks):
-    """Async DeepSeek article generation combining selected daily news + meme library."""
+    """Async DeepSeek article generation combining selected daily news + smart dynamic meme pool."""
 
     def _job() -> Dict[str, Any]:
         news_items = get_news_by_ids(req.news_ids) if req.news_ids else []
@@ -788,7 +801,13 @@ def generate_article_job(req: ArticleGenerateReq, background_tasks: BackgroundTa
             candidates = _get_today_or_recent_unarchived_news(limit=50)
             news_items = select_news_for_platform(candidates, platform=req.platform, limit=6, prefer_unused=True)
 
-        selected_memes = _build_meme_pool(req.meme_ids, req.auto_mix_meme_kb)
+        news_items = enrich_news_items_with_body(news_items)
+        selected_memes = build_smart_meme_pool(
+            news_items=news_items,
+            meme_ids=req.meme_ids,
+            platform=req.platform,
+            auto_mix_meme_kb=req.auto_mix_meme_kb,
+        )
 
         article_data = generate_human_article(
             news_items=news_items,
@@ -824,11 +843,10 @@ def generate_article_job(req: ArticleGenerateReq, background_tasks: BackgroundTa
 
 @app.post("/api/articles/generate-all", dependencies=[Depends(verify_admin_auth)])
 def generate_all_platforms_job(req: ArticleGenerateAllReq, background_tasks: BackgroundTasks):
-    """One-click batch generation for Xiaohongshu (gossip/fandom) + WeChat (AI/tech+hot) + Toutiao (all essence)."""
+    """One-click batch generation for Xiaohongshu + WeChat + WeChat Pic + Toutiao with cross-platform meme rotation."""
 
     def _job() -> Dict[str, Any]:
         all_recent = _get_today_or_recent_unarchived_news(limit=50)
-        selected_memes = _build_meme_pool(req.meme_ids, req.auto_mix_meme_kb)
         created_articles: List[Dict[str, Any]] = []
         errors: List[str] = []
 
@@ -840,11 +858,26 @@ def generate_all_platforms_job(req: ArticleGenerateAllReq, background_tasks: Bac
         }
 
         used_news_ids = set()
+        batch_used_memes = set()
+        enriched_cache: Dict[int, Dict[str, Any]] = {}
         for plat in req.platforms:
             try:
                 news_for_plat = select_news_for_platform(all_recent, platform=plat, limit=6, prefer_unused=True)
+                to_enrich = [n for n in news_for_plat if int(n.get("id", 0)) not in enriched_cache]
+                if to_enrich:
+                    for en in enrich_news_items_with_body(to_enrich):
+                        if en.get("id"):
+                            enriched_cache[int(en["id"])] = en
+                news_enriched = [enriched_cache.get(int(n["id"]), n) if n.get("id") else n for n in news_for_plat]
+                selected_memes = build_smart_meme_pool(
+                    news_items=news_enriched,
+                    meme_ids=req.meme_ids,
+                    platform=plat,
+                    auto_mix_meme_kb=req.auto_mix_meme_kb,
+                    extra_exclude_terms=batch_used_memes,
+                )
                 art_data = generate_human_article(
-                    news_items=news_for_plat,
+                    news_items=news_enriched,
                     meme_items=selected_memes,
                     platform=plat,
                     style=style_defaults.get(plat, req.style),
@@ -862,6 +895,9 @@ def generate_all_platforms_job(req: ArticleGenerateAllReq, background_tasks: Bac
                 html_out = render_article_html(saved_art, theme_id=saved_art.get("theme") or "ba_sky")
                 saved_art = update_article(saved_art["id"], {"images": imgs, "html_content": html_out}) or saved_art
                 created_articles.append(saved_art)
+                for term in (saved_art.get("used_meme_terms") or []):
+                    if term:
+                        batch_used_memes.add(term)
                 for n in news_for_plat:
                     if n.get("id"):
                         used_news_ids.add(int(n["id"]))
@@ -1020,15 +1056,39 @@ def get_archive_for_date(target_date: str):
 
 @app.post("/api/archive/run", dependencies=[Depends(verify_admin_auth)])
 def trigger_archive_now():
-    """Manually archive expired news (before today) and published articles, plus deduplicate active news."""
+    """Manually archive expired news (before today) and published articles, deduplicate active news, and run backup/media cleanup."""
     today = shanghai_today()
     res = archive_expired_content(keep_date=today)
     removed_dups = deduplicate_active_news(days=4)
+    bk = backup_database(keep_last=7)
+    mc = cleanup_orphan_media(max_age_days=30)
     res["removed_duplicates"] = removed_dups
+    res["backup"] = bk
+    res["media_cleanup"] = mc
     dup_note = f"、清理重复新闻 {removed_dups} 条" if removed_dups else ""
-    summary = f"归档完成：已归档过期新闻 {res['archived_news']} 条、已发布文章 {res['archived_articles']} 篇{dup_note}"
+    media_note = f"、清理过期孤立图 {mc['removed_files']} 张" if mc["removed_files"] else ""
+    summary = f"归档与维护完成：归档旧闻 {res['archived_news']} 条、已发文章 {res['archived_articles']} 篇{dup_note}{media_note}，已备份 {bk['backup_file']}"
     add_task_log("archive_run", "success", summary)
     return {"ok": True, "summary": summary, **res}
+
+
+@app.get("/api/maintenance/status", dependencies=[Depends(verify_admin_auth)])
+def maintenance_status():
+    """Return DB size, media disk usage, and rolling backup list."""
+    return get_maintenance_status()
+
+
+@app.post("/api/maintenance/run", dependencies=[Depends(verify_admin_auth)])
+def run_maintenance_now(max_age_days: int = Query(default=30, ge=1, le=365)):
+    """Trigger immediate online SQLite backup (rolling 7 snapshots) and orphan media cleanup."""
+    bk = backup_database(keep_last=7)
+    mc = cleanup_orphan_media(max_age_days=max_age_days)
+    summary = (
+        f"运维维护完成：已备份 {bk['backup_file']}（{bk['backup_size_kb']} KB，保留 {bk['kept_count']} 份），"
+        f"清理超过 {max_age_days} 天的孤立配图 {mc['removed_files']} 张（释放 {mc['freed_kb']} KB）"
+    )
+    add_task_log("maintenance", "success", summary)
+    return {"ok": True, "summary": summary, "backup": bk, "media_cleanup": mc, "status": get_maintenance_status()}
 
 
 # ---------- Meme Library Routes ----------

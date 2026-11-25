@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from PIL import Image, ImageDraw, ImageFont
 
-from app.config import DATA_DIR, sanitize_xhs_text
+from app.config import DATA_DIR, DEFAULT_ACCOUNT_WATERMARK, sanitize_xhs_text
 from app.db import get_all_app_settings
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,8 @@ REGULAR_FONT_CANDIDATES: List[Tuple[str, int]] = [
     (r"C:\Windows\Fonts\simhei.ttf", 0),
 ]
 
-EMOJI_RE = re.compile(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]")
+# Strip emoji & pictograph ranges so Linux NotoSansCJK never renders tofu boxes (□□)
+EMOJI_RE = re.compile(r"[\U00010000-\U0010FFFF\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
 NO_LINE_START = set("、，。！？；：）】》”’.,!?;:%~—…")
 
 CARD_THEMES: Dict[str, Dict[str, Tuple[int, int, int]]] = {
@@ -105,7 +106,9 @@ CARD_THEMES: Dict[str, Dict[str, Tuple[int, int, int]]] = {
     "emerald_tea": {
         "bg_top": (234, 250, 243),
         "bg_bot": (244, 252, 248),
+        "card_bg": (255, 255, 255),
         "primary": (19, 152, 105),
+        "on_primary": (255, 255, 255),
         "bright": (58, 188, 142),
         "border": (152, 226, 196),
         "sub_bg": (243, 252, 248),
@@ -118,11 +121,63 @@ CARD_THEMES: Dict[str, Dict[str, Tuple[int, int, int]]] = {
         "accent_soft": (235, 250, 244),
         "chip_bg": (235, 250, 244),
     },
+    "memo_note": {
+        "bg_top": (248, 241, 224),
+        "bg_bot": (244, 234, 212),
+        "card_bg": (255, 253, 247),
+        "primary": (204, 126, 18),
+        "on_primary": (255, 255, 255),
+        "bright": (234, 168, 62),
+        "border": (232, 206, 152),
+        "sub_bg": (253, 248, 234),
+        "sub_border": (238, 220, 178),
+        "watermark": (245, 236, 214),
+        "text": (46, 42, 36),
+        "muted": (132, 116, 94),
+        "accent": (222, 142, 28),
+        "accent_text": (166, 94, 8),
+        "accent_soft": (255, 246, 220),
+        "chip_bg": (254, 247, 227),
+    },
+    "bold_poster": {
+        "bg_top": (16, 19, 28),
+        "bg_bot": (26, 31, 46),
+        "card_bg": (24, 29, 42),
+        "primary": (255, 212, 59),
+        "on_primary": (20, 23, 34),
+        "bright": (255, 176, 32),
+        "border": (68, 78, 106),
+        "sub_bg": (34, 41, 59),
+        "sub_border": (62, 73, 102),
+        "watermark": (36, 43, 62),
+        "text": (244, 247, 255),
+        "muted": (162, 174, 202),
+        "accent": (255, 212, 59),
+        "accent_text": (255, 212, 59),
+        "accent_soft": (44, 42, 28),
+        "chip_bg": (38, 46, 66),
+    },
 }
 
 
 def _get_card_palette(theme_id: str) -> Dict[str, Tuple[int, int, int]]:
-    return CARD_THEMES.get(theme_id) or CARD_THEMES["ba_sky"]
+    pal = dict(CARD_THEMES.get(theme_id) or CARD_THEMES["ba_sky"])
+    pal.setdefault("card_bg", (255, 255, 255))
+    pal.setdefault("on_primary", (255, 255, 255))
+    return pal
+
+
+def _get_watermark_text(article: Optional[Dict[str, Any]] = None) -> str:
+    if article and article.get("account_watermark"):
+        return _clean_text(str(article["account_watermark"]))[:36]
+    try:
+        saved = get_all_app_settings()
+        wm = _clean_text(saved.get("account_watermark") or "")
+        if wm:
+            return wm[:36]
+    except Exception:
+        pass
+    return DEFAULT_ACCOUNT_WATERMARK
 
 
 def _clean_text(text: str) -> str:
@@ -330,28 +385,31 @@ def _render_xhs_cover(
     draw.polygon([(780, 0), (1080, 0), (1080, 280)], fill=pal["bright"])
     draw.ellipse([790, 1160, 1190, 1560], fill=pal["border"])
 
-    # Main crisp white rounded frame
-    draw.rounded_rectangle([60, 82, W - 60, H - 82], radius=44, fill=(255, 255, 255), outline=pal["border"], width=4)
+    # Main crisp card frame (adapts to light paper, warm memo, or bold dark poster)
+    draw.rounded_rectangle([60, 82, W - 60, H - 82], radius=44, fill=pal["card_bg"], outline=pal["border"], width=4)
 
     # Top primary header strip
     draw.rounded_rectangle([104, 130, W - 104, 214], radius=24, fill=pal["primary"])
     f_top = _load_font(33, bold=True)
     date_str = article.get("article_date") or "TODAY"
     top_label = f"今日热瓜 & 冲浪速报  ·  {date_str}" if is_xhs else f"AI 科技 & 热点速报  ·  {date_str}"
-    _draw_text(draw, (140, 152), top_label, f_top, (255, 255, 255))
+    _draw_text(draw, (140, 152), top_label, f_top, pal["on_primary"])
 
     # Highlight yellow badge
     f_badge = _load_font(30, bold=True)
     badge_label = "小红书热梗吃瓜特辑" if is_xhs else "公众号小绿书 · 贴图精华"
-    _draw_pill(draw, 104, 252, badge_label, f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=26, pad_y=12)
+    badge_bg = (48, 44, 26) if theme_id == "bold_poster" else (255, 249, 230)
+    badge_fg = (255, 212, 59) if theme_id == "bold_poster" else (166, 115, 0)
+    _draw_pill(draw, 104, 252, badge_label, f_badge, badge_bg, badge_fg, border_color=(255, 201, 63), pad_x=26, pad_y=12)
 
     # Giant bold title (sanitized for Xiaohongshu compliance)
     f_title = _load_font(70 if not is_xhs else 72, bold=True)
     raw_cover_title = safe(article.get("title") or ("今日全网热瓜大汇总" if is_xhs else "今日 AI 科技与热点速览"))
     title_lines = _wrap_text(draw, raw_cover_title, f_title, W - 216, max_lines=3)
     y = 352
+    title_color = pal["primary"] if theme_id == "bold_poster" else pal["text"]
     for line in title_lines:
-        _draw_text(draw, (104, y), line, f_title, pal["text"])
+        _draw_text(draw, (104, y), line, f_title, title_color)
         y += 96
 
     # Accent underline bar
@@ -369,7 +427,7 @@ def _render_xhs_cover(
         f_num = _load_font(24, bold=True)
         for idx, htxt in enumerate(preview_heads, 1):
             draw.ellipse([136, py + 4, 178, py + 46], fill=pal["primary"])
-            _draw_text(draw, (150, py + 9), str(idx), f_num, (255, 255, 255))
+            _draw_text(draw, (150, py + 9), str(idx), f_num, pal["on_primary"])
             hl = _wrap_text(draw, htxt, f_prev, W - 320, max_lines=1)
             if hl:
                 _draw_text(draw, (196, py + 3), hl[0], f_prev, pal["text"])
@@ -379,7 +437,7 @@ def _render_xhs_cover(
     # News keyword tags (uniform pill height!)
     keywords = [safe(k) for k in (article.get("tags") or [s.get("headline", "")[:8] for s in slides if s.get("headline")])]
     if keywords:
-        y_m = max(y, H - 410)
+        y_m = max(y, H - 420)
         _draw_text(draw, (104, y_m), "本期看点关键词：", _load_font(28, bold=True), pal["muted"])
         f_chip = _load_font(28, bold=True)
         cx, cy = 104, y_m + 50
@@ -392,15 +450,16 @@ def _render_xhs_cover(
             if cx + est_w > W - 104:
                 cx = 104
                 cy += 68
-            if cy > H - 250:
+            if cy > H - 270:
                 break
             w_used, _ = _draw_pill(draw, cx, cy, t, f_chip, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=22, pad_y=11)
             cx += w_used + 14
 
-    # Bottom swipe cue
-    draw.rounded_rectangle([104, H - 208, W - 104, H - 128], radius=24, fill=pal["chip_bg"], outline=pal["border"], width=2)
+    # Bottom swipe cue + custom account watermark
+    draw.rounded_rectangle([104, H - 232, W - 104, H - 156], radius=22, fill=pal["chip_bg"], outline=pal["border"], width=2)
     cue_txt = "向左滑动看今日吃瓜精华卡片  >>>" if is_xhs else "左滑翻看今日科技与热点卡片  >>>"
-    _draw_text(draw, (148, H - 186), cue_txt, _load_font(31, bold=True), pal["primary"])
+    _draw_text(draw, (148, H - 211), cue_txt, _load_font(30, bold=True), pal["primary"])
+    _draw_text(draw, (108, H - 134), _get_watermark_text(article), _load_font(24, bold=False), pal["muted"])
 
     img.save(out_path, format="PNG", optimize=True)
 
@@ -412,6 +471,7 @@ def _render_xhs_slide(
     out_path: Path,
     theme_id: str = "ba_sky",
     platform: str = "xiaohongshu",
+    watermark_text: str = "",
 ) -> None:
     """1080x1440 (3:4) swipeable portrait slide for Xiaohongshu & WeChat Picture Mode."""
     W, H = 1080, 1440
@@ -420,11 +480,12 @@ def _render_xhs_slide(
     safe = sanitize_xhs_text if is_xhs else (lambda s: str(s or ""))
 
     img = Image.new("RGB", (W, H), pal["bg_top"])
-    _draw_gradient_bg(img, pal["bg_top"], (250, 252, 255))
+    slide_bot = pal["bg_bot"] if theme_id in ("bold_poster", "memo_note") else (250, 252, 255)
+    _draw_gradient_bg(img, pal["bg_top"], slide_bot)
     draw = ImageDraw.Draw(img)
 
-    # Main white card
-    draw.rounded_rectangle([54, 66, W - 54, H - 66], radius=40, fill=(255, 255, 255), outline=pal["border"], width=4)
+    # Main card
+    draw.rounded_rectangle([54, 66, W - 54, H - 66], radius=40, fill=pal["card_bg"], outline=pal["border"], width=4)
 
     # Subtle oversized watermark number in top right (clear below page counter)
     _draw_text(draw, (W - 285, 175), f"{idx:02d}", _load_font(150, bold=True), pal["watermark"])
@@ -433,15 +494,16 @@ def _render_xhs_slide(
     f_tag = _load_font(30, bold=True)
     default_tag = f"今日热瓜 0{idx}" if is_xhs else f"今日看点 0{idx}"
     tag_text = safe(slide.get("tag") or default_tag)
-    _draw_pill(draw, 100, 120, tag_text, f_tag, pal["primary"], (255, 255, 255), pad_x=26, pad_y=12)
+    _draw_pill(draw, 100, 120, tag_text, f_tag, pal["primary"], pal["on_primary"], pad_x=26, pad_y=12)
     _draw_text(draw, (W - 200, 132), f"{idx + 1} / {total + 1}", _load_font(30, bold=True), pal["muted"])
 
     # Headline
     f_head = _load_font(58, bold=True)
     head_lines = _wrap_text(draw, safe(slide.get("headline") or ""), f_head, W - 220, max_lines=3)
     y = 228
+    head_color = pal["primary"] if theme_id == "bold_poster" else pal["text"]
     for line in head_lines:
-        _draw_text(draw, (100, y), line, f_head, pal["text"])
+        _draw_text(draw, (100, y), line, f_head, head_color)
         y += 80
 
     draw.rounded_rectangle([100, y + 12, 240, y + 22], radius=5, fill=pal["bright"])
@@ -464,14 +526,14 @@ def _render_xhs_slide(
         # Number circle badge
         cy_badge = y + 32
         draw.ellipse([128, cy_badge, 174, cy_badge + 46], fill=pal["primary"])
-        _draw_text(draw, (143, cy_badge + 6), str(p_idx), f_num, (255, 255, 255))
+        _draw_text(draw, (143, cy_badge + 6), str(p_idx), f_num, pal["on_primary"])
         ty = y + 28
         for pl in pt_lines:
             _draw_text(draw, (196, ty), pl, f_body, pal["text"])
             ty += 56
         y += card_h + 24
 
-    # High-contrast MomoTalk Punchline Callout Box (inset rounded accent bar, crisp berry text)
+    # High-contrast MomoTalk Punchline Callout Box (inset rounded accent bar, crisp text)
     punch = _clean_text(safe(slide.get("punchline") or ""))
     if punch:
         box_top = H - 396
@@ -488,8 +550,8 @@ def _render_xhs_slide(
             _draw_text(draw, (162, py), pl, f_punch, pal["text"])
             py += 54
 
-    # Crisp magazine footer line
-    _draw_text(draw, (104, H - 118), "每日热梗 & 新闻 · 社媒内容工作台", _load_font(24, bold=False), pal["muted"])
+    # Crisp magazine footer line with custom account watermark
+    _draw_text(draw, (104, H - 118), watermark_text or _get_watermark_text(), _load_font(24, bold=False), pal["muted"])
     img.save(out_path, format="PNG", optimize=True)
 
 
@@ -497,24 +559,30 @@ def _render_wechat_cover_235(article: Dict[str, Any], out_path: Path, theme_id: 
     """1410x600 (exact 2.35:1) official WeChat Official Account primary cover banner."""
     W, H = 1410, 600
     pal = _get_card_palette(theme_id)
-    img = Image.new("RGB", (W, H), pal["primary"])
-    _draw_gradient_bg(img, pal["primary"], pal["bright"])
+    bg_a = pal["bg_top"] if theme_id == "bold_poster" else pal["primary"]
+    bg_b = pal["bg_bot"] if theme_id == "bold_poster" else pal["bright"]
+    img = Image.new("RGB", (W, H), bg_a)
+    _draw_gradient_bg(img, bg_a, bg_b)
     draw = ImageDraw.Draw(img)
 
-    draw.polygon([(940, 0), (1410, 0), (1410, 600), (1140, 600)], fill=pal["bright"])
-    draw.rounded_rectangle([42, 38, W - 42, H - 38], radius=30, fill=(255, 255, 255), outline=pal["border"], width=3)
+    if theme_id != "bold_poster":
+        draw.polygon([(940, 0), (1410, 0), (1410, 600), (1140, 600)], fill=pal["bright"])
+    draw.rounded_rectangle([42, 38, W - 42, H - 38], radius=30, fill=pal["card_bg"], outline=pal["border"], width=3)
 
     date_str = article.get("article_date") or ""
     f_badge = _load_font(26, bold=True)
-    bw, _ = _draw_pill(draw, 86, 72, "AI 科技前沿 · 深度锐评", f_badge, pal["primary"], (255, 255, 255), pad_x=24, pad_y=10)
-    _draw_pill(draw, 86 + bw + 14, 72, date_str, f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=22, pad_y=10)
+    bw, _ = _draw_pill(draw, 86, 72, "AI 科技前沿 · 深度锐评", f_badge, pal["primary"], pal["on_primary"], pad_x=24, pad_y=10)
+    date_bg = (48, 44, 26) if theme_id == "bold_poster" else (255, 249, 230)
+    date_fg = (255, 212, 59) if theme_id == "bold_poster" else (166, 115, 0)
+    _draw_pill(draw, 86 + bw + 14, 72, date_str, f_badge, date_bg, date_fg, border_color=(255, 201, 63), pad_x=22, pad_y=10)
 
     # Bold Title (fits up to 30 chars cleanly in 2 balanced lines)
     f_title = _load_font(62, bold=True)
     lines = _wrap_text(draw, article.get("title") or "今日 AI 科技与热点速览", f_title, W - 180, max_lines=2)
     y = 178 if len(lines) == 2 else 218
+    t_color = pal["primary"] if theme_id == "bold_poster" else pal["text"]
     for line in lines:
-        _draw_text(draw, (86, y), line, f_title, pal["text"])
+        _draw_text(draw, (86, y), line, f_title, t_color)
         y += 88
 
     # Accent bar + uniform-height keyword tags
@@ -522,16 +590,21 @@ def _render_wechat_cover_235(article: Dict[str, Any], out_path: Path, theme_id: 
     keywords = article.get("tags") or [s.get("headline", "")[:10] for s in (article.get("slides") or []) if s.get("headline")]
     f_chip = _load_font(25, bold=True)
     cx = 86
-    for term in keywords[:6]:
+    for term in keywords[:5]:
         t = f"# {_clean_text(term)}"
         if len(t) <= 2:
             continue
         tb = draw.textbbox((0, 0), t, font=f_chip[0])
         est_w = (tb[2] - tb[0]) + 40
-        if cx + est_w > W - 86:
+        if cx + est_w > W - 360:
             break
         w_used, _ = _draw_pill(draw, cx, H - 136, t, f_chip, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=20, pad_y=9)
         cx += w_used + 14
+
+    wm = _get_watermark_text(article)
+    f_wm = _load_font(22, bold=False)
+    wb = draw.textbbox((0, 0), wm, font=f_wm[0])
+    _draw_text(draw, (W - 86 - (wb[2] - wb[0]), H - 108), wm, f_wm, pal["muted"])
 
     img.save(out_path, format="PNG", optimize=True)
 
@@ -540,26 +613,32 @@ def _render_landscape_cover(article: Dict[str, Any], out_path: Path, theme_id: s
     """1280x720 (16:9) crisp bold cover banner for Toutiao."""
     W, H = 1280, 720
     pal = _get_card_palette(theme_id)
-    img = Image.new("RGB", (W, H), pal["primary"])
-    _draw_gradient_bg(img, pal["primary"], pal["bright"])
+    bg_a = pal["bg_top"] if theme_id == "bold_poster" else pal["primary"]
+    bg_b = pal["bg_bot"] if theme_id == "bold_poster" else pal["bright"]
+    img = Image.new("RGB", (W, H), bg_a)
+    _draw_gradient_bg(img, bg_a, bg_b)
     draw = ImageDraw.Draw(img)
 
-    draw.polygon([(830, 0), (1280, 0), (1280, 720), (1050, 720)], fill=pal["bright"])
-    draw.rounded_rectangle([48, 48, W - 48, H - 48], radius=34, fill=(255, 255, 255), outline=pal["border"], width=3)
+    if theme_id != "bold_poster":
+        draw.polygon([(830, 0), (1280, 0), (1280, 720), (1050, 720)], fill=pal["bright"])
+    draw.rounded_rectangle([48, 48, W - 48, H - 48], radius=34, fill=pal["card_bg"], outline=pal["border"], width=3)
 
     plat = article.get("platform") or "wechat"
     badge_txt = "AI 科技前沿 · 深度锐评" if plat == "wechat" else "今日全网精华 · 一站看懂"
     date_str = article.get("article_date") or ""
     f_badge = _load_font(27, bold=True)
-    bw, _ = _draw_pill(draw, 94, 90, badge_txt, f_badge, pal["primary"], (255, 255, 255), pad_x=24, pad_y=11)
-    _draw_pill(draw, 94 + bw + 14, 90, date_str, f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=22, pad_y=11)
+    bw, _ = _draw_pill(draw, 94, 90, badge_txt, f_badge, pal["primary"], pal["on_primary"], pad_x=24, pad_y=11)
+    date_bg = (48, 44, 26) if theme_id == "bold_poster" else (255, 249, 230)
+    date_fg = (255, 212, 59) if theme_id == "bold_poster" else (166, 115, 0)
+    _draw_pill(draw, 94 + bw + 14, 90, date_str, f_badge, date_bg, date_fg, border_color=(255, 201, 63), pad_x=22, pad_y=11)
 
     # Bold Title
     f_title = _load_font(60, bold=True)
     lines = _wrap_text(draw, article.get("title") or "今日热点精华速览", f_title, W - 196, max_lines=3)
     y = 196
+    t_color = pal["primary"] if theme_id == "bold_poster" else pal["text"]
     for line in lines:
-        _draw_text(draw, (94, y), line, f_title, pal["text"])
+        _draw_text(draw, (94, y), line, f_title, t_color)
         y += 84
 
     # Accent bar + uniform-height keyword tags
@@ -578,28 +657,41 @@ def _render_landscape_cover(article: Dict[str, Any], out_path: Path, theme_id: s
         w_used, _ = _draw_pill(draw, cx, H - 162, t, f_chip, pal["chip_bg"], pal["primary"], border_color=pal["border"], pad_x=20, pad_y=10)
         cx += w_used + 14
 
+    wm = _get_watermark_text(article)
+    f_wm = _load_font(22, bold=False)
+    wb = draw.textbbox((0, 0), wm, font=f_wm[0])
+    _draw_text(draw, (W - 94 - (wb[2] - wb[0]), H - 94), wm, f_wm, pal["muted"])
+
     img.save(out_path, format="PNG", optimize=True)
 
 
-def _render_landscape_slide(slide: Dict[str, Any], idx: int, out_path: Path, theme_id: str = "ba_sky") -> None:
+def _render_landscape_slide(
+    slide: Dict[str, Any],
+    idx: int,
+    out_path: Path,
+    theme_id: str = "ba_sky",
+    watermark_text: str = "",
+) -> None:
     """1280x720 (16:9) structured summary graphic card for WeChat / Toutiao articles."""
     W, H = 1280, 720
     pal = _get_card_palette(theme_id)
     img = Image.new("RGB", (W, H), pal["bg_top"])
-    _draw_gradient_bg(img, pal["bg_top"], (250, 252, 255))
+    slide_bot = pal["bg_bot"] if theme_id in ("bold_poster", "memo_note") else (250, 252, 255)
+    _draw_gradient_bg(img, pal["bg_top"], slide_bot)
     draw = ImageDraw.Draw(img)
 
-    draw.rounded_rectangle([42, 38, W - 42, H - 38], radius=30, fill=(255, 255, 255), outline=pal["border"], width=3)
+    draw.rounded_rectangle([42, 38, W - 42, H - 38], radius=30, fill=pal["card_bg"], outline=pal["border"], width=3)
     _draw_text(draw, (W - 220, 62), f"{idx:02d}", _load_font(120, bold=True), pal["watermark"])
 
     f_tag = _load_font(25, bold=True)
-    _draw_pill(draw, 82, 72, slide.get("tag") or f"精华要点 0{idx}", f_tag, pal["primary"], (255, 255, 255), pad_x=22, pad_y=9)
+    _draw_pill(draw, 82, 72, slide.get("tag") or f"精华要点 0{idx}", f_tag, pal["primary"], pal["on_primary"], pad_x=22, pad_y=9)
 
     f_head = _load_font(46, bold=True)
     h_lines = _wrap_text(draw, slide.get("headline") or "", f_head, W - 240, max_lines=2)
     y = 142
+    h_color = pal["primary"] if theme_id == "bold_poster" else pal["text"]
     for hl in h_lines:
-        _draw_text(draw, (82, y), hl, f_head, pal["text"])
+        _draw_text(draw, (82, y), hl, f_head, h_color)
         y += 62
 
     y += 14
@@ -614,7 +706,7 @@ def _render_landscape_slide(slide: Dict[str, Any], idx: int, out_path: Path, the
             break
         draw.rounded_rectangle([82, y, W - 82, y + box_h], radius=16, fill=pal["sub_bg"], outline=pal["sub_border"], width=2)
         draw.ellipse([104, y + 18, 138, y + 52], fill=pal["primary"])
-        _draw_text(draw, (115, y + 22), str(p_idx), f_num, (255, 255, 255))
+        _draw_text(draw, (115, y + 22), str(p_idx), f_num, pal["on_primary"])
         ty = y + 14
         for pl in p_lines:
             _draw_text(draw, (156, ty), pl, f_body, pal["text"])
@@ -631,6 +723,11 @@ def _render_landscape_slide(slide: Dict[str, Any], idx: int, out_path: Path, the
         for line in pl:
             _draw_text(draw, (130, py), line, f_punch, pal["accent_text"])
             py += 38
+
+    if watermark_text:
+        f_wm = _load_font(20, bold=False)
+        wb = draw.textbbox((0, 0), watermark_text, font=f_wm[0])
+        _draw_text(draw, (W - 82 - (wb[2] - wb[0]), H - 64), watermark_text, f_wm, pal["muted"])
 
     img.save(out_path, format="PNG", optimize=True)
 
@@ -689,13 +786,15 @@ def render_article_images(article: Dict[str, Any], include_ai_image: bool = True
     slides = article.get("slides") or _fallback_slides_from_content(article)
     urls: List[str] = []
 
+    wm_text = _get_watermark_text(article)
+
     if platform in ("xiaohongshu", "wechat_pic"):
         cover_name = f"art_{art_id}_0_cover.png"
         _render_xhs_cover(article, slides, MEDIA_DIR / cover_name, theme_id=theme, platform=platform)
         urls.append(f"/api/media/{cover_name}")
         for idx, sl in enumerate(slides[:4], 1):
             sname = f"art_{art_id}_{idx}_slide.png"
-            _render_xhs_slide(sl, idx, len(slides[:4]), MEDIA_DIR / sname, theme_id=theme, platform=platform)
+            _render_xhs_slide(sl, idx, len(slides[:4]), MEDIA_DIR / sname, theme_id=theme, platform=platform, watermark_text=wm_text)
             urls.append(f"/api/media/{sname}")
     else:
         cover_name = f"art_{art_id}_0_cover.png"
@@ -706,7 +805,7 @@ def render_article_images(article: Dict[str, Any], include_ai_image: bool = True
         urls.append(f"/api/media/{cover_name}")
         for idx, sl in enumerate(slides[:2], 1):
             sname = f"art_{art_id}_{idx}_slide.png"
-            _render_landscape_slide(sl, idx, MEDIA_DIR / sname, theme_id=theme)
+            _render_landscape_slide(sl, idx, MEDIA_DIR / sname, theme_id=theme, watermark_text=wm_text)
             urls.append(f"/api/media/{sname}")
 
     if include_ai_image and article.get("cover_prompt"):

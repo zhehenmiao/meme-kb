@@ -142,7 +142,73 @@ PLATFORM_TITLE_LIMITS = {
     "toutiao": 30,
 }
 
+WECHAT_PIC_MAX_CHARS = 1045  # Strictly <= 1050 chars including AI disclaimer
+DEFAULT_ACCOUNT_WATERMARK = "@阿喵冲浪日记"
+
 AI_DISCLAIMER_TEXT = "声明：本文内容及配图由 AI 辅助生成，仅供资讯参考与冲浪娱乐。"
+
+_AI_DISCLAIMER_MARKERS = (
+    "由 AI 辅助生成",
+    "由AI辅助生成",
+    "AI 辅助生成",
+    "AI辅助生成",
+    "由 AI 生成",
+    "由AI生成",
+    "AI 生成",
+    "AI生成",
+    "本文内容及配图由",
+)
+
+
+def has_ai_disclaimer(text: str) -> bool:
+    """Accurately check whether text already ends with an AI-generated disclosure
+    (avoids false positives when a tech article simply mentions 'AI' in its closing sentence).
+    """
+    tail = str(text or "").strip()[-120:]
+    if not tail:
+        return False
+    return any(m in tail for m in _AI_DISCLAIMER_MARKERS)
+
+
+def ensure_ai_disclaimer(text: str) -> str:
+    """Guarantee every article body ends cleanly with AI_DISCLAIMER_TEXT without duplicating it."""
+    body = str(text or "").strip()
+    if not body:
+        return body
+    if has_ai_disclaimer(body):
+        return body
+    return f"{body}\n\n{AI_DISCLAIMER_TEXT}"
+
+
+def clamp_wechat_pic_content(text: str, max_total_chars: int = WECHAT_PIC_MAX_CHARS) -> str:
+    """Strictly enforce WeChat Picture Mode (小绿书) total length <= 1050 chars (including AI disclaimer),
+    trimming cleanly at the last sentence/paragraph boundary so text never cuts mid-sentence.
+    """
+    full = ensure_ai_disclaimer(text)
+    if len(full) <= max_total_chars:
+        return full
+
+    # Strip trailing disclaimer before trimming body, then re-attach intact
+    body = full
+    if AI_DISCLAIMER_TEXT in body:
+        body = body.replace(AI_DISCLAIMER_TEXT, "").strip()
+
+    budget = max(200, max_total_chars - len(AI_DISCLAIMER_TEXT) - 2)
+    if len(body) <= budget:
+        return f"{body}\n\n{AI_DISCLAIMER_TEXT}"
+
+    sliced = body[:budget]
+    # Prefer cutting at the last natural sentence or paragraph end within the last 25% of budget
+    best_cut = -1
+    for sep in ("\n", "。", "！", "？", "!", "?"):
+        pos = sliced.rfind(sep)
+        if pos >= int(budget * 0.72) and pos > best_cut:
+            best_cut = pos
+    if best_cut > 0:
+        trimmed = sliced[: best_cut + 1].strip()
+    else:
+        trimmed = sliced.rstrip("、，,：:；;—- ") + "…"
+    return f"{trimmed}\n\n{AI_DISCLAIMER_TEXT}"
 
 # Xiaohongshu cover/title compliance replacements (longest phrases first to avoid partial match issues)
 XHS_SENSITIVE_REPLACEMENTS = [

@@ -24,6 +24,8 @@ from app.config import settings
 from app.db import (
     add_task_log,
     archive_expired_content,
+    backup_database,
+    cleanup_orphan_media,
     create_article,
     decay_trending_heat,
     deduplicate_active_news,
@@ -40,6 +42,7 @@ from app.db import (
 )
 from app.dedup import filter_unseen_raw_topics, is_duplicate_news
 from app.extractor import (
+    build_smart_meme_pool,
     extract_memes_from_topics,
     extract_news_from_topics,
     generate_human_article,
@@ -47,7 +50,7 @@ from app.extractor import (
 )
 from app.formatter import render_article_html
 from app.notifier import send_webhook_notification
-from app.scraper import fetch_all_hot_topics, get_enabled_platforms
+from app.scraper import enrich_news_items_with_body, fetch_all_hot_topics, get_enabled_platforms
 from app.visualizer import render_article_images
 
 logger = logging.getLogger(__name__)
@@ -125,20 +128,6 @@ def run_auto_generate_three_platforms(
         add_task_log("auto_generate", "failed", summary, db_path=db_path)
         return {"ok": False, "summary": summary, "articles": [], "errors": [summary]}
 
-    meme_pool: List[Dict[str, Any]] = []
-    seen_terms = set()
-    for pool in (
-        query_memes(source_type="trending", limit=10, db_path=db_path)["items"],
-        query_memes(pinned_only=True, limit=10, db_path=db_path)["items"],
-        query_memes(limit=10, db_path=db_path)["items"],
-    ):
-        for m in pool:
-            if len(meme_pool) >= 24:
-                break
-            if m["term"] not in seen_terms:
-                meme_pool.append(m)
-                seen_terms.add(m["term"])
-
     style_map = {
         "xiaohongshu": "casual_roast",
         "wechat": "sharp_comment",
@@ -147,15 +136,30 @@ def run_auto_generate_three_platforms(
     }
     created: List[Dict[str, Any]] = []
     used_news_ids = set()
+    batch_used_memes = set()
     errors: List[str] = []
 
+    enriched_cache: Dict[int, Dict[str, Any]] = {}
     for plat in ("xiaohongshu", "wechat", "wechat_pic", "toutiao"):
         try:
             picked_news = select_news_for_platform(today_news, platform=plat, limit=6, prefer_unused=True)
             if not picked_news:
                 continue
+            to_enrich = [n for n in picked_news if int(n.get("id", 0)) not in enriched_cache]
+            if to_enrich:
+                for en in enrich_news_items_with_body(to_enrich):
+                    if en.get("id"):
+                        enriched_cache[int(en["id"])] = en
+            picked_enriched = [enriched_cache.get(int(n["id"]), n) if n.get("id") else n for n in picked_news]
+            meme_pool = build_smart_meme_pool(
+                news_items=picked_enriched,
+                platform=plat,
+                auto_mix_meme_kb=True,
+                extra_exclude_terms=batch_used_memes,
+                db_path=db_path,
+            )
             art_data = generate_human_article(
-                news_items=picked_news,
+                news_items=picked_enriched,
                 meme_items=meme_pool,
                 platform=plat,
                 style=style_map[plat],
@@ -172,6 +176,9 @@ def run_auto_generate_three_platforms(
                 db_path=db_path,
             ) or saved_art
             created.append(saved_art)
+            for term in (saved_art.get("used_meme_terms") or []):
+                if term:
+                    batch_used_memes.add(term)
             for n in picked_news:
                 if n.get("id"):
                     used_news_ids.add(int(n["id"]))
@@ -212,9 +219,14 @@ def run_daily_scrape_pipeline(
     today = datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
     total_rounds = max(1, min(5, int(rounds if rounds is not None else get_runtime_scrape_runs(db_path=db_path))))
 
-    # 1. Auto-archive expired news (news_date < today) & published articles + clean active duplicates
+    # 1. Auto-archive expired news (news_date < today) & published articles + clean active duplicates + daily backup/media hygiene
     arch = archive_expired_content(keep_date=today, db_path=db_path)
     cleaned_dups = deduplicate_active_news(days=4, db_path=db_path)
+    try:
+        backup_database(keep_last=7, db_path=db_path)
+        cleanup_orphan_media(max_age_days=30, db_path=db_path)
+    except Exception as e:
+        logger.warning("Daily maintenance (backup/media cleanup) skipped: %s", e)
 
     selected_platforms = platform_ids or get_enabled_platforms(db_path=db_path)
 

@@ -11,7 +11,7 @@ import html
 import re
 from typing import Any, Dict, List
 
-from app.config import AI_DISCLAIMER_TEXT
+from app.config import AI_DISCLAIMER_TEXT, has_ai_disclaimer
 
 LAYOUT_THEMES: Dict[str, Dict[str, str]] = {
     "ba_sky": {
@@ -61,6 +61,30 @@ LAYOUT_THEMES: Dict[str, Dict[str, str]] = {
         "muted": "#607D71",
         "accent": "#159E6E",
         "accent_soft": "#F2FCF7",
+    },
+    "memo_note": {
+        "id": "memo_note",
+        "name": "📝 备忘录手记风",
+        "desc": "暖黄苹果备忘录原生质感（小红书 / 小绿书超高点击率）",
+        "primary": "#C97A10",
+        "primary_soft": "#FFF8E7",
+        "border": "#EED7A1",
+        "text": "#2E2A25",
+        "muted": "#8A7B66",
+        "accent": "#E69A28",
+        "accent_soft": "#FFF6DE",
+    },
+    "bold_poster": {
+        "id": "bold_poster",
+        "name": "⚡ 黑底黄字大字报",
+        "desc": "暗夜黑金强视觉冲击（信息流一眼吸睛，适合重磅大瓜/AI硬核）",
+        "primary": "#D49B00",
+        "primary_soft": "#FFF9E0",
+        "border": "#E8C547",
+        "text": "#1E222D",
+        "muted": "#666F85",
+        "accent": "#1E222D",
+        "accent_soft": "#FFF8D6",
     },
 }
 
@@ -223,7 +247,7 @@ def _render_wechat_html(article: Dict[str, Any], theme: Dict[str, str]) -> str:
     flush_list()
 
     # Ensure AI generated disclaimer is always present at the bottom
-    if "AI" not in content[-50:] and "ai" not in content[-50:]:
+    if not has_ai_disclaimer(content):
         blocks.append(
             f'<p style="margin:20px 0 8px;padding-top:12px;border-top:1px solid {theme["border"]};'
             f'font-size:12px;line-height:1.6;color:{theme["muted"]};">{html.escape(AI_DISCLAIMER_TEXT)}</p>'
@@ -299,7 +323,7 @@ def _render_toutiao_html(article: Dict[str, Any], theme: Dict[str, str]) -> str:
         blocks.append(f"<p>{_inline_md(line, theme, simple=True)}</p>")
 
     flush_list()
-    if "AI" not in content[-50:] and "ai" not in content[-50:]:
+    if not has_ai_disclaimer(content):
         blocks.append(f"<p><em>{html.escape(AI_DISCLAIMER_TEXT)}</em></p>")
     if tags:
         tag_str = " ".join(f"#{html.escape(str(t).lstrip('#'))}" for t in tags[:8])
@@ -326,7 +350,7 @@ def _render_plain_text_preview(article: Dict[str, Any], theme: Dict[str, str]) -
                 f'<p style="margin:0 0 12px;font-size:15px;line-height:1.85;color:{theme["text"]};">'
                 f'{html.escape(line)}</p>'
             )
-    if "AI" not in content[-50:] and "ai" not in content[-50:]:
+    if not has_ai_disclaimer(content):
         blocks.append(
             f'<p style="margin:18px 0 6px;padding-top:10px;border-top:1px solid {theme["border"]};'
             f'font-size:12px;line-height:1.6;color:{theme["muted"]};">{html.escape(AI_DISCLAIMER_TEXT)}</p>'

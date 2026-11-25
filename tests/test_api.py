@@ -429,6 +429,19 @@ def test_smart_platform_routing_and_batch_generate_all(client: TestClient, monke
     assert "##" not in plain and "**" not in plain and ">" not in plain
     assert "大厂发布新模型" in plain and "重点：推理提速" in plain
 
+    # 14. Verify AI disclosure is appended EVEN when an AI-tech article mentions 'AI' in its closing sentence
+    from app.config import ensure_ai_disclaimer, has_ai_disclaimer
+    tech_ending = "你怎么看这波 AI 大模型降价潮？欢迎评论区聊聊！"
+    assert has_ai_disclaimer(tech_ending) is False
+    with_disc = ensure_ai_disclaimer(tech_ending)
+    assert "AI 辅助生成" in with_disc
+    # Idempotent: calling twice never duplicates the disclaimer
+    assert ensure_ai_disclaimer(with_disc).count("AI 辅助生成") == 1
+    # All 4 generated articles (xiaohongshu, wechat, wechat_pic, toutiao) have disclaimer in BOTH content & html_content
+    for art in st["result"]["articles"]:
+        assert "AI 辅助生成" in art["content"]
+        assert "AI 辅助生成" in art["html_content"]
+
 
 def test_news_freshness_and_multi_layer_dedup(client: TestClient, monkeypatch):
     from datetime import datetime, timedelta, timezone
@@ -581,6 +594,222 @@ def test_news_freshness_and_multi_layer_dedup(client: TestClient, monkeypatch):
     assert multi_res["rounds_executed"] == 2
     assert multi_res["news_created"] == 2
     assert "连续执行 2 轮采集" in multi_res["summary"]
+
+
+def test_smart_meme_pool_and_configurable_cooldown(client: TestClient):
+    from app.db import create_article, upsert_meme
+    from app.dedup import shanghai_today
+    from app.extractor import build_smart_meme_pool
+
+    login = client.post("/api/auth/login", json={"password": "testpass"})
+    headers = {"X-Admin-Token": login.json()["token"]}
+
+    # 1. Verify defaults (classic=5, trending=2) and online settings update
+    s0 = client.get("/api/settings", headers=headers).json()
+    assert s0["meme_cooldown_classic_days"] == 5
+    assert s0["meme_cooldown_trending_days"] == 2
+
+    s1 = client.put(
+        "/api/settings",
+        headers=headers,
+        json={"meme_cooldown_classic_days": 4, "meme_cooldown_trending_days": 2},
+    ).json()["settings"]
+    assert s1["meme_cooldown_classic_days"] == 4
+    assert s1["meme_cooldown_trending_days"] == 2
+
+    # 2. Seed one classic meme, one trending meme, and a bunch of extra memes
+    m_classic, _ = upsert_meme({
+        "term": "冷却测试经典梗",
+        "scene_tags": ["社畜发疯"],
+        "meaning": "测试经典梗冷却",
+        "source_type": "classic",
+        "heat_score": 100,
+        "is_pinned": True,
+    })
+    m_trending, _ = upsert_meme({
+        "term": "冷却测试热榜新梗",
+        "scene_tags": ["恋爱吃瓜"],
+        "meaning": "测试热榜梗同平台冷却",
+        "source_type": "trending",
+        "heat_score": 100,
+    })
+
+    # Record an article on xiaohongshu today that used BOTH memes
+    create_article({
+        "article_date": shanghai_today(),
+        "platform": "xiaohongshu",
+        "title": "测试已用梗文章",
+        "content": "正文测试",
+        "used_meme_terms": ["冷却测试经典梗", "冷却测试热榜新梗"],
+        "status": "draft",
+    })
+
+    # 3. On xiaohongshu (same platform): BOTH classic & trending should be cooled out
+    pool_xhs = build_smart_meme_pool(
+        news_items=[{"title": "大厂加班周报风波", "category": "财经职场"}],
+        platform="xiaohongshu",
+        target_size=15,
+    )
+    terms_xhs = {m["term"] for m in pool_xhs}
+    assert "冷却测试经典梗" not in terms_xhs
+    assert "冷却测试热榜新梗" not in terms_xhs
+
+    # 4. On wechat (different platform): classic is still cooled globally, but today's trending meme IS allowed!
+    pool_wx = build_smart_meme_pool(
+        news_items=[{"title": "明星恋情大瓜", "category": "娱乐吃瓜"}],
+        platform="wechat",
+        target_size=15,
+    )
+    terms_wx = {m["term"] for m in pool_wx}
+    assert "冷却测试经典梗" not in terms_wx
+    assert "冷却测试热榜新梗" in terms_wx
+
+    # 5. Manual user-picked meme ALWAYS bypasses cooldown
+    pool_manual = build_smart_meme_pool(
+        news_items=[{"title": "大厂加班周报风波", "category": "财经职场"}],
+        meme_ids=[m_classic["id"]],
+        platform="xiaohongshu",
+        target_size=15,
+    )
+    assert "冷却测试经典梗" in {m["term"] for m in pool_manual}
+
+    # 6. Setting cooldown days to 0 disables cooldown immediately
+    assert client.put(
+        "/api/settings",
+        headers=headers,
+        json={"meme_cooldown_classic_days": 0, "meme_cooldown_trending_days": 0},
+    ).status_code == 200
+    pool_zero = build_smart_meme_pool(
+        news_items=[{"title": "测试", "category": "娱乐吃瓜"}],
+        platform="xiaohongshu",
+        target_size=25,
+    )
+    assert "冷却测试热榜新梗" in {m["term"] for m in pool_zero}
+
+
+def test_pro_features_body_enrich_watermark_themes_comments_quality(client: TestClient):
+    import io as _io
+    from PIL import Image
+    from app.db import create_article
+    from app.extractor import evaluate_article_quality
+    from app.scraper import _extract_readable_excerpt
+    from app.visualizer import render_article_images
+
+    login = client.post("/api/auth/login", json={"password": "testpass"})
+    headers = {"X-Admin-Token": login.json()["token"]}
+
+    # 1. Custom account watermark & persona persistence
+    upd = client.put(
+        "/api/settings",
+        headers=headers,
+        json={
+            "account_watermark": "@阿喵冲浪日报",
+            "account_persona": "熬夜刷热搜的嘴贫打工人，结尾必抛站队题",
+        },
+    ).json()["settings"]
+    assert upd["account_watermark"] == "@阿喵冲浪日报"
+    assert "嘴贫打工人" in upd["account_persona"]
+
+    # 2. News body HTML extractor strips script/style and keeps readable paragraphs
+    sample_html = (
+        "<html><head><style>.a{color:red}</style><script>alert(1)</script></head><body>"
+        "<nav>首页 导航</nav>"
+        "<p>据官方最新通报，本次新一代开源推理模型在单卡环境下推理速度提升了足足三倍。</p>"
+        "<p>业内人士分析认为，这将大幅降低中小团队部署大模型的算力成本门槛。</p>"
+        "</body></html>"
+    )
+    excerpt = _extract_readable_excerpt(sample_html, max_chars=200)
+    assert "推理速度提升了足足三倍" in excerpt
+    assert "alert(1)" not in excerpt
+
+    # 3. Article pinned_comments + quality_report + new native themes (memo_note & bold_poster)
+    art = create_article({
+        "article_date": "2026-11-25",
+        "platform": "xiaohongshu",
+        "title": "笑死，今天这几个大瓜太离谱",
+        "content": "说白了今天这几个瓜一个比一个离谱，评论区直接炸锅！",
+        "tags": ["今日吃瓜", "网络热梗"],
+        "pinned_comments": [
+            "来投个票：扣1支持甲方，扣2支持打工人，我先扣2！",
+            "刚刷到后续又反转了，评论区有蹲到直播的吗？",
+        ],
+        "slides": [
+            {
+                "tag": "今日热瓜 01",
+                "headline": "大厂周报风云大反转",
+                "points": ["员工连夜欢呼取消周报", "结果改成每天早会站着讲半小时"],
+                "punchline": "表面松绑，实际站着把钱挣了",
+            }
+        ],
+        "status": "ready",
+    })
+    fetched = client.get(f"/api/articles/{art['id']}", headers=headers).json()
+    assert len(fetched["pinned_comments"]) == 2
+    assert fetched["quality_report"]["level"] == "green"
+    assert fetched["quality_report"]["score"] == 100
+
+    # Quality checker catches AI clichés & sensitive title terms
+    bad_q = evaluate_article_quality({
+        "platform": "xiaohongshu",
+        "title": "震惊！某明星家暴事件引发网友热议超过二十个字的超长测试标题",
+        "content": "总而言之，值得注意的是，这是一场双刃剑。",
+    })
+    assert bad_q["level"] == "yellow"
+    assert bad_q["score"] < 70
+    assert len(bad_q["issues"]) >= 3
+
+    # Render both new native high-CTR themes (memo_note & bold_poster) at exact 1080x1440
+    for theme_id in ("memo_note", "bold_poster"):
+        fmt = client.post(
+            f"/api/articles/{art['id']}/format",
+            headers=headers,
+            json={"theme": theme_id, "rerender_images": True},
+        )
+        assert fmt.status_code == 200
+        item = fmt.json()["item"]
+        assert item["theme"] == theme_id
+        im = Image.open(_io.BytesIO(client.get(item["images"][0]).content))
+        assert im.size == (1080, 1440)
+
+    # 4. Verify WeChat Picture Mode (wechat_pic) strict <=1050 char clamp (including AI disclaimer) & default watermark
+    from app.config import DEFAULT_ACCOUNT_WATERMARK, clamp_wechat_pic_content
+    assert DEFAULT_ACCOUNT_WATERMARK == "@阿喵冲浪日记"
+    huge_body = ("这是一段用来测试公众号贴图版字数硬截断的真实中文句子，确保按完整句号收尾不断字。" * 40)
+    clamped = clamp_wechat_pic_content(huge_body)
+    assert len(clamped) <= 1050
+    assert "AI 辅助生成" in clamped
+    # Quality checker catches oversized manual edits on wechat_pic
+    over_q = evaluate_article_quality({"platform": "wechat_pic", "title": "测试标题", "content": huge_body + "\n\n声明：本文内容及配图由 AI 辅助生成，仅供资讯参考与冲浪娱乐。"})
+    assert over_q["level"] == "yellow"
+    assert any("1050" in iss for iss in over_q["issues"])
+
+    # 5. Verify rolling online SQLite backup & orphan media cleanup (isolated to tmp_path)
+    import os, time as _time
+    from app.db import backup_database, cleanup_orphan_media
+    test_media = Path(client.get("/api/maintenance/status", headers=headers).json()["latest_backups"][0]["name"]) if False else None
+    maint_run = client.post("/api/maintenance/run", headers=headers)
+    assert maint_run.status_code == 200
+    assert maint_run.json()["backup"]["kept_count"] >= 1
+    st_res = client.get("/api/maintenance/status", headers=headers).json()
+    assert st_res["backup_count"] >= 1
+
+    # Isolated orphan cleanup check: aged unreferenced PNG is deleted while recent/referenced stays
+    from app import config as _cfg
+    tmp_media_dir = Path(_cfg.settings.DB_PATH).parent / "tmp_media_check"
+    tmp_media_dir.mkdir(exist_ok=True)
+    old_orphan = tmp_media_dir / "old_orphan_999.png"
+    old_orphan.write_bytes(b"\x89PNG\r\n\x1a\n")
+    old_ts = _time.time() - 40 * 86400
+    os.utime(old_orphan, (old_ts, old_ts))
+    fresh_orphan = tmp_media_dir / "fresh_orphan_999.png"
+    fresh_orphan.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    mc = cleanup_orphan_media(max_age_days=30, media_dir=tmp_media_dir)
+    assert mc["removed_files"] == 1
+    assert not old_orphan.exists()
+    assert fresh_orphan.exists()
+
+
 
 
 

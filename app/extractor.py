@@ -5,9 +5,10 @@
 """
 
 import json
+import random
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 from openai import OpenAI
 
 from app.config import (
@@ -18,11 +19,22 @@ from app.config import (
     PLATFORM_TITLE_LIMITS,
     SCENE_TAGS,
     TARGET_PLATFORMS,
+    WECHAT_PIC_MAX_CHARS,
     WRITING_STYLES,
+    XHS_SENSITIVE_REPLACEMENTS,
+    clamp_wechat_pic_content,
+    ensure_ai_disclaimer,
+    has_ai_disclaimer,
     sanitize_xhs_text,
     settings,
 )
-from app.db import get_all_app_settings
+from app.db import (
+    get_all_app_settings,
+    get_meme,
+    get_recently_used_meme_terms,
+    query_memes,
+    query_random_memes,
+)
 from app.dedup import shanghai_today
 
 MEME_SYSTEM_PROMPT = f"""你是一位极其懂中文互联网冲浪文化、网感拉满的爆款内容主理人。
@@ -98,7 +110,7 @@ PLATFORM_GUIDE = {
         "目标平台：微信公众号·贴图版（小绿书 / 微信图片消息：3:4 竖版轮播卡片 1080×1440 + 纯文字正文）。\n"
         "- 选题调性：以 AI 科技前沿 + 重磅热新闻为主（同公众号定位），节奏轻快、适合滑图阅读。\n"
         "- **标题字数红线（极其重要）**：主标题和全部 3 个备选标题，每一条都必须**严格 ≤ 20 个字**（含标点与 Emoji，推荐 12~20 字；超过 20 字会被截断！）。\n"
-        "- **纯文字正文硬要求（极其重要）**：正文 **550~900 字**，必须是 **100% 纯文字**！**严禁使用任何 Markdown 标记**（禁止 `##`、`**`、`>`、`- `、`---` 或 HTML 标签），请直接用自然空行分段，每条热点可用「🔥 热点一：……」或【简短小标题】开头，写清核心看点 + 一句带热梗的活人锐评，结尾抛一个评论区互动问题，方便直接复制进公众号「图片消息」发布框！\n"
+        "- **纯文字与字数红线（极其重要）**：正文主体控制在 **920~980 字**（加上结尾 AI 声明总字数控制在 **1020 字左右，绝对不能超过 1050 字**！），必须是 **100% 纯文字**！**严禁使用任何 Markdown 标记**（禁止 `##`、`**`、`>`、`- `、`---` 或 HTML 标签），请直接用自然空行分段，每条热点可用「🔥 热点一：……」或【简短小标题】开头，写清核心事实 + 一句带热梗的活人锐评，结尾抛一个评论区互动问题，方便直接复制进公众号「图片消息」发布框！\n"
         "- **配图卡片要求**：slides 必须生成 **3~4 张**精华卡片（系统将自动渲染为 3:4 比例 1080×1440 竖图轮播卡片），每张卡片给足 3 条精炼看点 + 1 句热梗锐评。"
     ),
     "toutiao": (
@@ -250,6 +262,155 @@ STYLE_GUIDE = {
     "briefing_fun": "文风：早报速览+穿插玩梗——信息条理清晰、三分钟看完今天大事，每条新闻顺手抖一个小包袱，有干货又有梗。",
     "story_chat": "文风：真人碎碎念分享风——极强活人感，像一个真实有脾气、爱冲浪的博主在发日常观察笔记。",
 }
+
+# Category -> matching meme scene_tags for context-aware meme retrieval
+CATEGORY_SCENE_MAP: Dict[str, List[str]] = {
+    "科技AI": ["大厂黑话", "震惊反转", "吐槽无语"],
+    "财经职场": ["社畜发疯", "大厂黑话", "摆烂自嘲"],
+    "娱乐吃瓜": ["恋爱吃瓜", "震惊反转", "阴阳怪气", "吐槽无语"],
+    "饭圈热点": ["恋爱吃瓜", "阴阳怪气", "震惊反转"],
+    "社会热点": ["吐槽无语", "装逼打脸", "阴阳怪气"],
+    "国际时事": ["阴阳怪气", "震惊反转", "装逼打脸"],
+    "ACG游戏": ["中二热血", "谐音玩梗", "吐槽无语"],
+    "生活奇闻": ["吐槽无语", "摆烂自嘲", "谐音玩梗"],
+}
+
+# High-signal topic keywords to match specific memes from the 2,200+ library
+NEWS_MEME_KEYWORDS = [
+    "加班", "周报", "大厂", "裁员", "老板", "打工", "职场", "AI", "模型", "芯片",
+    "恋爱", "分手", "结婚", "塌房", "翻车", "网红", "明星", "粉丝", "游戏", "二次元",
+    "涨价", "降价", "割韭菜", "画饼", "离谱", "反转", "破防", "社死", "熬夜", "养生",
+]
+
+
+def get_runtime_meme_cooldown_config(db_path: Optional[str] = None) -> Dict[str, int]:
+    """Return configurable cooldown days: classic (default 5d) & trending same-platform (default 2d)."""
+    saved = get_all_app_settings(db_path=db_path)
+    try:
+        classic_days = max(0, min(30, int(saved.get("meme_cooldown_classic_days", "5"))))
+    except Exception:
+        classic_days = 5
+    try:
+        trending_days = max(0, min(14, int(saved.get("meme_cooldown_trending_days", "2"))))
+    except Exception:
+        trending_days = 2
+    return {
+        "meme_cooldown_classic_days": classic_days,
+        "meme_cooldown_trending_days": trending_days,
+    }
+
+
+def build_smart_meme_pool(
+    news_items: Optional[List[Dict[str, Any]]] = None,
+    meme_ids: Optional[List[int]] = None,
+    platform: str = "xiaohongshu",
+    auto_mix_meme_kb: bool = True,
+    extra_exclude_terms: Optional[Set[str]] = None,
+    target_size: int = 25,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Build a fresh, context-aware meme pool combining:
+    1. Manually selected memes (always included, bypass cooldown)
+    2. News-context matched memes (by news category -> scene_tags & title keywords)
+    3. Fresh trending memes (same-platform cooldown only, so hot memes can run across platforms on day 1)
+    4. Uncooled pinned memes
+    5. Random classic gems from the 2,200+ library (global classic cooldown to prevent repetition)
+    """
+    selected: List[Dict[str, Any]] = []
+    seen_terms: Set[str] = set()
+
+    # 1. Manual user-picked memes always go first without cooldown restriction
+    for mid in (meme_ids or []):
+        m = get_meme(mid, db_path=db_path)
+        if m and m["term"] not in seen_terms:
+            selected.append(m)
+            seen_terms.add(m["term"])
+
+    if not auto_mix_meme_kb:
+        return selected
+
+    cool_cfg = get_runtime_meme_cooldown_config(db_path=db_path)
+    classic_days = cool_cfg["meme_cooldown_classic_days"]
+    trending_days = cool_cfg["meme_cooldown_trending_days"]
+
+    cooled_classic = get_recently_used_meme_terms(days=classic_days, platform="", db_path=db_path)
+    cooled_trending = get_recently_used_meme_terms(days=trending_days, platform=platform, db_path=db_path)
+    extra_excl = set(extra_exclude_terms or ())
+
+    def _is_cooled(m: Dict[str, Any]) -> bool:
+        term = m.get("term") or ""
+        if not term or term in seen_terms:
+            return True
+        if m.get("source_type") == "trending":
+            return term in cooled_trending
+        return (term in cooled_classic) or (term in extra_excl)
+
+    def _add_from(candidates: List[Dict[str, Any]], cap: int, shuffle: bool = False) -> int:
+        pool = [m for m in candidates if not _is_cooled(m)]
+        if shuffle and len(pool) > 1:
+            random.shuffle(pool)
+        added = 0
+        for m in pool:
+            if len(selected) >= target_size or added >= cap:
+                break
+            if m["term"] not in seen_terms:
+                selected.append(m)
+                seen_terms.add(m["term"])
+                added += 1
+        return added
+
+    # 2. Context-aware retrieval based on today's selected news categories & keywords (up to 8)
+    news_list = news_items or []
+    scene_candidates: List[str] = []
+    news_blob = " ".join(
+        f"{n.get('title', '')} {n.get('summary', '')} {n.get('angle', '')}" for n in news_list
+    )
+    for n in news_list:
+        for sc in CATEGORY_SCENE_MAP.get(n.get("category") or "", []):
+            if sc not in scene_candidates:
+                scene_candidates.append(sc)
+
+    context_pool: List[Dict[str, Any]] = []
+    # Keyword hits from the 2,200+ meme DB
+    matched_kws = [kw for kw in NEWS_MEME_KEYWORDS if kw.lower() in news_blob.lower()]
+    for kw in matched_kws[:4]:
+        context_pool.extend(query_memes(q=kw, limit=8, db_path=db_path)["items"])
+    # Scene tag hits
+    for sc in scene_candidates[:3]:
+        context_pool.extend(query_memes(scene=sc, limit=12, db_path=db_path)["items"])
+    _add_from(context_pool, cap=8, shuffle=True)
+
+    # 3. Fresh trending memes (up to 7, same-platform cooldown only)
+    trending_pool = query_memes(source_type="trending", limit=24, db_path=db_path)["items"]
+    _add_from(trending_pool, cap=7, shuffle=False)
+
+    # 4. Uncooled pinned favorites (up to 4)
+    pinned_pool = query_memes(pinned_only=True, limit=20, db_path=db_path)["items"]
+    _add_from(pinned_pool, cap=4, shuffle=True)
+
+    # 5. Random classic gems from the 2,200+ library to fill remaining slots (prevents staleness!)
+    remaining = target_size - len(selected)
+    if remaining > 0:
+        rand_classic = query_random_memes(
+            source_type="classic",
+            exclude_terms=seen_terms | cooled_classic | extra_excl,
+            min_heat=60,
+            limit=remaining + 4,
+            db_path=db_path,
+        )
+        _add_from(rand_classic, cap=remaining, shuffle=False)
+
+    # 6. Safety fallback for very small DBs where everything may be in cooldown
+    if len(selected) < min(10, target_size):
+        fallback = query_memes(limit=24, db_path=db_path)["items"]
+        for m in fallback:
+            if len(selected) >= min(12, target_size):
+                break
+            if m["term"] not in seen_terms:
+                selected.append(m)
+                seen_terms.add(m["term"])
+
+    return selected
 
 
 def get_runtime_llm_config() -> Dict[str, str]:
@@ -434,6 +595,66 @@ def generate_dialogue_for_term(term: str, meaning: str = "") -> Dict[str, Any]:
     return cleaned
 
 
+def get_runtime_account_profile(db_path: Optional[str] = None) -> Dict[str, str]:
+    """Return custom account watermark & persona prompt configured by the user."""
+    saved = get_all_app_settings(db_path=db_path)
+    return {
+        "account_watermark": (saved.get("account_watermark") or "").strip(),
+        "account_persona": (saved.get("account_persona") or "").strip(),
+    }
+
+
+_AI_CLICHE_WORDS = (
+    "总而言之", "综上所述", "值得注意的是", "不可否认", "让我们拭目以待",
+    "引发网友热议", "掀起轩然大波", "双刃剑", "视觉盛宴",
+)
+_XHS_EXTREME_WORDS = ("全网第一", "世界第一", "绝对有效", "100%有效", "顶级神效", "国家级")
+
+
+def evaluate_article_quality(article: Dict[str, Any]) -> Dict[str, Any]:
+    """Fast deterministic pre-publish quality & compliance check (green / yellow light)."""
+    title = str(article.get("title") or "").strip()
+    content = str(article.get("content") or "").strip()
+    platform = str(article.get("platform") or "xiaohongshu")
+    max_title = PLATFORM_TITLE_LIMITS.get(platform, 30)
+    issues: List[str] = []
+    score = 100
+
+    if len(title) > max_title:
+        issues.append(f"标题超长（{len(title)}/{max_title}字）")
+        score -= 18
+
+    cliches = [w for w in _AI_CLICHE_WORDS if w in content]
+    if cliches:
+        issues.append(f"含 AI 套话：{'、'.join(cliches[:3])}")
+        score -= min(25, len(cliches) * 10)
+
+    if not has_ai_disclaimer(content):
+        issues.append("末尾缺少 AI 辅助生成声明")
+        score -= 15
+
+    if platform == "xiaohongshu":
+        bad_terms = [bad for bad, _ in XHS_SENSITIVE_REPLACEMENTS if bad in title]
+        if bad_terms:
+            issues.append(f"标题含小红书敏感词：{'、'.join(bad_terms[:3])}")
+            score -= 25
+        extremes = [w for w in _XHS_EXTREME_WORDS if w in content or w in title]
+        if extremes:
+            issues.append(f"含极限词风险：{'、'.join(extremes[:2])}")
+            score -= 12
+    elif platform == "wechat_pic":
+        if re.search(r"(^|\n)#{1,3}\s|\*\*[^*]+\*\*", content):
+            issues.append("贴图版正文混入了 Markdown 符号")
+            score -= 15
+        if len(content) > 1050:
+            issues.append(f"贴图版正文超长（{len(content)}/1050字）")
+            score -= 20
+
+    score = max(0, score)
+    level = "green" if (score >= 88 and not issues) else "yellow"
+    return {"level": level, "score": score, "issues": issues}
+
+
 def generate_human_article(
     news_items: List[Dict[str, Any]],
     meme_items: List[Dict[str, Any]],
@@ -441,12 +662,18 @@ def generate_human_article(
     style: str = "casual_roast",
     extra_instruction: str = "",
 ) -> Dict[str, Any]:
-    """Combine selected daily news + meme library into a human-sounding, anti-AI-flavor social post."""
+    """Combine selected daily news (with optional body excerpts) + meme library into a human-sounding social post."""
     if not news_items and not meme_items:
         raise ValueError("请至少勾选 1 条新闻或 1 条热梗，再让 AI 整合写稿。")
 
     p_guide = PLATFORM_GUIDE.get(platform, PLATFORM_GUIDE["xiaohongshu"])
     s_guide = STYLE_GUIDE.get(style, STYLE_GUIDE["casual_roast"])
+    profile = get_runtime_account_profile()
+    persona_block = (
+        f"\n【博主专属人设与风格口头禅（务必自然贴合）】\n{profile['account_persona']}\n"
+        if profile["account_persona"]
+        else ""
+    )
 
     system_prompt = f"""你是一个粉丝百万、活人感极强的中文互联网冲浪博主。你的核心本事是：把当天的热点新闻和网络热梗自然揉在一起，写出**完全看不出 AI 痕迹、让人忍不住点赞转发**的爆款社媒内容。
 
@@ -454,10 +681,10 @@ def generate_human_article(
 1. **禁用 AI 八股词**：严禁出现“总而言之、综上所述、值得注意的是、不可否认、让我们拭目以待、引发网友热议、掀起轩然大波、双刃剑、无疑、赋能（除非拿来反讽）、是一场视觉盛宴”等一眼 AI 的书面套话。
 2. **拒绝机械排比**：不要每段都用“首先/其次/最后”或千篇一律的“不仅是……更是……”句式；句子长短交错，像真人在聊天或发帖。
 3. **克制精准玩梗**：我会给你一批热梗库素材（含今日新梗与经典神梗），请你**只挑 3~6 个最贴合新闻语境的梗**，无缝嵌进吐槽和转折里，做到“会心一笑”，绝不生硬堆砌。
-4. **有态度、有画面**：每个热点先一句讲清核心事实，紧接着给一句带情绪的真人吐槽或神联想。
+4. **有态度、有事实**：优先依据素材中的「原文核心细节」写具体事实与反转点，**严禁凭空编造未提及的数据或人物**；每个热点讲清核心事实后，紧接着给一句带情绪的真人吐槽或神联想。
 
 {p_guide}
-{s_guide}
+{s_guide}{persona_block}
 
 请只输出一个合法 JSON 对象（不要任何 Markdown 外多余解释），格式如下：
 {{
@@ -467,6 +694,11 @@ def generate_human_article(
   "tags": ["话题标签1", "话题标签2", "话题标签3", "话题标签4", "话题标签5"],
   "cover_prompt": "给 AI 文生图用的英文或中文画面描述（若启用AI生图将用此提示词生成配图）",
   "used_meme_terms": ["实际自然融进正文的热梗词1", "热梗词2"],
+  "pinned_comments": [
+    "作者置顶首评1（二选一站队投票型，低门槛引路人扣1/扣2盖楼，40~75字）",
+    "作者置顶首评2（补刀共鸣/轻吐槽提问型，像博主发完贴自己抢沙发聊一句，40~75字）",
+    "作者置顶首评3（轻玩梗接话型，顺手抖一个包袱引评论区接梗，35~65字）"
+  ],
   "slides": [
     {{
       "tag": "今日热瓜 01",
@@ -480,7 +712,7 @@ def generate_human_article(
     }}
   ]
 }}
-说明：slides 请务必生成 **3~4 张**精华配图卡片内容，每张卡片给足 **3 条**具体看点，系统将用它们自动渲染成高颜值社媒配图（小红书 3:4 轮播图 / 公众号与头条 16:9 封面信息图）。
+说明：slides 请务必生成 **3~4 张**精华配图卡片内容，每张卡片给足 **3 条**具体看点，系统将用它们自动渲染成高颜值社媒配图；pinned_comments 请务必生成 **3 条**可直接发在评论区置顶的作者首评。
 """
 
     today = shanghai_today()
@@ -488,10 +720,11 @@ def generate_human_article(
     if news_items:
         blocks.append("【今日精选新闻素材】")
         for idx, n in enumerate(news_items, 1):
+            body_line = f"\n   - 原文核心细节：{n['body_excerpt']}" if n.get("body_excerpt") else ""
             blocks.append(
                 f"{idx}. [{n.get('category', '热点')}] {n.get('title', '')}\n"
                 f"   - 发生了啥：{n.get('summary', '')}\n"
-                f"   - 切入角度：{n.get('angle', '')}"
+                f"   - 切入角度：{n.get('angle', '')}{body_line}"
             )
     if meme_items:
         blocks.append("\n【可用网络热梗库（请按语境自然挑选 3~6 个融入，不必全用）】")
@@ -517,23 +750,27 @@ def generate_human_article(
     tags = [str(t).lstrip("#").strip() for t in (obj.get("tags") or []) if str(t).strip()]
     raw_alt_titles = [str(t).strip() for t in (obj.get("alt_titles") or []) if str(t).strip()]
     used_memes = [str(t).strip() for t in (obj.get("used_meme_terms") or []) if str(t).strip()]
+    pinned_comments = [str(c).strip() for c in (obj.get("pinned_comments") or []) if str(c).strip()][:3]
     slides = [s for s in (obj.get("slides") or []) if isinstance(s, dict) and s.get("headline")][:5]
     raw_title = str(obj.get("title") or f"{today} 今日热点速览").strip()
     body_content = str(obj.get("content") or "").strip()
 
     if platform == "xiaohongshu":
-        # Strictly sanitize sensitive/violent wording on title, alt_titles, tags & cover/slide cards
+        # Strictly sanitize sensitive/violent wording on title, alt_titles, tags, comments & cover/slide cards
         raw_title = sanitize_xhs_text(raw_title)
         raw_alt_titles = [sanitize_xhs_text(t) for t in raw_alt_titles]
         tags = [sanitize_xhs_text(t) for t in tags]
+        pinned_comments = [sanitize_xhs_text(c) for c in pinned_comments]
         slides = _sanitize_xhs_slides(slides)
     elif platform == "wechat_pic":
         # Enforce 100% clean plain text for WeChat picture / XiaoLvShu posts
         body_content = _strip_markdown_to_plain_text(body_content)
 
     alt_titles = [clamp_title(t, platform) for t in raw_alt_titles]
-    if body_content and "AI" not in body_content[-45:] and "由 AI" not in body_content[-45:]:
-        body_content = f"{body_content}\n\n{AI_DISCLAIMER_TEXT}"
+    if platform == "wechat_pic":
+        body_content = clamp_wechat_pic_content(body_content, max_total_chars=WECHAT_PIC_MAX_CHARS)
+    else:
+        body_content = ensure_ai_disclaimer(body_content)
 
     return {
         "article_date": today,
@@ -548,5 +785,6 @@ def generate_human_article(
         "images": [],
         "used_news_ids": [int(n["id"]) for n in news_items if n.get("id")],
         "used_meme_terms": used_memes[:12],
+        "pinned_comments": pinned_comments,
         "status": "draft",
     }

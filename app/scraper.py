@@ -2,10 +2,13 @@
 Supports 17 selectable platforms via DailyHotApi + built-in direct fallbacks.
 """
 
+import html as html_lib
 import json
 import logging
+import re
 import xml.etree.ElementTree as ET
-from typing import Dict, List, Optional, Tuple
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from app.config import DEFAULT_ENABLED_PLATFORMS, PLATFORM_CATALOG, settings
@@ -426,3 +429,83 @@ def fetch_all_hot_topics(
         deduped.append(it)
 
     return deduped, errors
+
+
+# ---------- Article Body Deep-Enrichment (Fact Grounding for Selected News) ----------
+
+_SCRIPT_STYLE_RE = re.compile(r"<(script|style|noscript|svg|header|footer|nav|aside)[^>]*>[\s\S]*?</\1>", re.I)
+_P_TAG_RE = re.compile(r"<p[^>]*>([\s\S]*?)</p>", re.I)
+_ALL_TAGS_RE = re.compile(r"<[^>]+>")
+_MULTI_SPACE_RE = re.compile(r"\s+")
+
+
+def _extract_readable_excerpt(html_text: str, max_chars: int = 750) -> str:
+    """Extract clean article body text from raw HTML without external dependencies."""
+    if not html_text:
+        return ""
+    cleaned = _SCRIPT_STYLE_RE.sub(" ", html_text)
+    paras: List[str] = []
+    for m in _P_TAG_RE.finditer(cleaned):
+        txt = html_lib.unescape(_ALL_TAGS_RE.sub("", m.group(1)))
+        txt = _MULTI_SPACE_RE.sub(" ", txt).strip()
+        if len(txt) >= 18 and not txt.startswith(("Copyright", "版权所有", "免责声明", "登录", "扫码")):
+            paras.append(txt)
+            if sum(len(p) for p in paras) >= max_chars + 150:
+                break
+    if paras:
+        return " ".join(paras)[:max_chars].strip()
+    # Fallback: stripped body text
+    plain = html_lib.unescape(_ALL_TAGS_RE.sub(" ", cleaned))
+    plain = _MULTI_SPACE_RE.sub(" ", plain).strip()
+    return plain[:max_chars].strip() if len(plain) >= 60 else ""
+
+
+def _fetch_single_body(url: str, max_chars: int = 750, timeout: float = 5.5) -> str:
+    if not url or not url.startswith(("http://", "https://")):
+        return ""
+    try:
+        with httpx.Client(headers=HEADERS, timeout=timeout, follow_redirects=True) as client:
+            r = client.get(url)
+            if r.status_code != 200:
+                return ""
+            ctype = (r.headers.get("content-type") or "").lower()
+            if "text/html" not in ctype and "text/plain" not in ctype and "application/xhtml" not in ctype:
+                return ""
+            return _extract_readable_excerpt(r.text[:160000], max_chars=max_chars)
+    except Exception:
+        return ""
+
+
+def enrich_news_items_with_body(
+    news_items: List[Dict[str, Any]],
+    max_chars: int = 750,
+    timeout: float = 5.5,
+) -> List[Dict[str, Any]]:
+    """Concurrently fetch brief article body excerpts for selected news URLs to ground DeepSeek facts.
+    Always non-blocking / graceful: failed URLs simply keep their original summary & angle.
+    """
+    if not news_items:
+        return []
+    enriched = [dict(n) for n in news_items]
+    targets = [
+        (idx, str(n.get("source_url") or "").strip())
+        for idx, n in enumerate(enriched)
+        if str(n.get("source_url") or "").strip().startswith(("http://", "https://"))
+        and not n.get("body_excerpt")
+    ]
+    if not targets:
+        return enriched
+
+    with ThreadPoolExecutor(max_workers=min(5, len(targets))) as pool:
+        futs = {
+            pool.submit(_fetch_single_body, url, max_chars, timeout): idx
+            for idx, url in targets
+        }
+        for fut, idx in futs.items():
+            try:
+                excerpt = fut.result(timeout=timeout + 1.5)
+                if excerpt:
+                    enriched[idx]["body_excerpt"] = excerpt
+            except Exception:
+                continue
+    return enriched
