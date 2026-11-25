@@ -11,6 +11,7 @@ Workflow:
 
 import logging
 import re
+import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -25,15 +26,19 @@ from app.db import (
     archive_expired_content,
     create_article,
     decay_trending_heat,
+    deduplicate_active_news,
     get_all_app_settings,
-    get_recent_news_titles,
+    get_recent_news_records,
+    get_recent_seen_topics,
     mark_news_used,
     query_memes,
     query_news,
+    record_seen_topics,
     update_article,
     upsert_meme,
     upsert_news,
 )
+from app.dedup import filter_unseen_raw_topics, is_duplicate_news
 from app.extractor import (
     extract_memes_from_topics,
     extract_news_from_topics,
@@ -94,6 +99,15 @@ def get_runtime_delay_minutes(db_path: Optional[str] = None) -> int:
         return 5
 
 
+def get_runtime_scrape_runs(db_path: Optional[str] = None) -> int:
+    """Number of back-to-back scrape rounds per trigger (1~5, default 2 for better coverage & retry)."""
+    saved = get_all_app_settings(db_path=db_path)
+    try:
+        return max(1, min(5, int(saved.get("scrape_runs_per_trigger", "2"))))
+    except Exception:
+        return 2
+
+
 def run_auto_generate_three_platforms(
     auto_ready: Optional[bool] = None,
     notify: bool = True,
@@ -128,13 +142,14 @@ def run_auto_generate_three_platforms(
     style_map = {
         "xiaohongshu": "casual_roast",
         "wechat": "sharp_comment",
+        "wechat_pic": "briefing_fun",
         "toutiao": "briefing_fun",
     }
     created: List[Dict[str, Any]] = []
     used_news_ids = set()
     errors: List[str] = []
 
-    for plat in ("xiaohongshu", "wechat", "toutiao"):
+    for plat in ("xiaohongshu", "wechat", "wechat_pic", "toutiao"):
         try:
             picked_news = select_news_for_platform(today_news, platform=plat, limit=6, prefer_unused=True)
             if not picked_news:
@@ -187,68 +202,134 @@ def run_daily_scrape_pipeline(
     mode: str = "both",  # "both" | "news" | "meme"
     trigger_auto_gen: bool = False,
     is_last_slot: bool = True,
+    rounds: Optional[int] = None,
+    round_interval_seconds: float = 5.0,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Execute one scrape cycle: auto-archive old items -> scrape -> 3-day semantic dedup -> optional delayed write."""
+    """Execute one or more back-to-back scrape rounds per trigger:
+    auto-archive -> N rounds of (scrape -> 4-layer dedup -> DeepSeek extract) -> optional delayed write.
+    """
     today = datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    total_rounds = max(1, min(5, int(rounds if rounds is not None else get_runtime_scrape_runs(db_path=db_path))))
 
-    # 1. Auto-archive expired news (news_date < today) & published articles into Date Archive
+    # 1. Auto-archive expired news (news_date < today) & published articles + clean active duplicates
     arch = archive_expired_content(keep_date=today, db_path=db_path)
+    cleaned_dups = deduplicate_active_news(days=4, db_path=db_path)
 
     selected_platforms = platform_ids or get_enabled_platforms(db_path=db_path)
-    topics, scrape_errors = fetch_all_hot_topics(platform_ids=selected_platforms)
-    if not topics:
+
+    total_topics_scanned = 0
+    news_created = news_updated = news_skipped_dup = 0
+    raw_skipped = 0
+    meme_created = meme_updated = 0
+    decayed = 0
+    stage_errors: List[str] = []
+    news_stage_ran_ok = False
+    rounds_executed = 0
+    meme_seen_titles = set()
+
+    for round_idx in range(1, total_rounds + 1):
+        if round_idx > 1 and round_interval_seconds > 0:
+            time.sleep(round_interval_seconds)
+
+        topics, scrape_errors = fetch_all_hot_topics(platform_ids=selected_platforms)
+        rounds_executed += 1
+        if scrape_errors:
+            stage_errors.extend([f"[第{round_idx}轮] {e}" for e in scrape_errors])
+        if not topics:
+            continue
+        total_topics_scanned += len(topics)
+
+        if mode in ("both", "news"):
+            try:
+                recent_news = get_recent_news_records(days=4, db_path=db_path)
+                seen_topics = get_recent_seen_topics(days=3, db_path=db_path)
+                news_candidates = [t for t in topics if t.get("kind") in ("both", "news")] or topics
+                fresh_topics, r_raw_skipped = filter_unseen_raw_topics(news_candidates, seen_topics, recent_news)
+                raw_skipped += r_raw_skipped
+
+                if fresh_topics:
+                    # Only send up to 110 fresh topics per round & only mark THOSE as seen so round 2 covers the rest!
+                    batch_topics = fresh_topics[:110]
+                    recent_prompt_items = [
+                        f"[{r.get('news_date', '')}] {r.get('title', '')}"
+                        + (f"（{str(r.get('summary') or '')[:36]}）" if r.get("summary") else "")
+                        for r in recent_news[:90]
+                    ]
+                    news_items = extract_news_from_topics(
+                        batch_topics,
+                        news_date=today,
+                        recent_titles=recent_prompt_items,
+                    )
+                    known_pool: List[Dict[str, Any]] = list(recent_news)
+                    for n in news_items:
+                        if is_duplicate_news(n, known_pool):
+                            news_skipped_dup += 1
+                            continue
+                        saved_n, is_new = upsert_news(n, db_path=db_path)
+                        known_pool.append(saved_n)
+                        if is_new:
+                            news_created += 1
+                        else:
+                            news_updated += 1
+                    record_seen_topics(batch_topics, seen_date=today, db_path=db_path)
+                news_stage_ran_ok = True
+            except Exception as e:
+                stage_errors.append(f"[第{round_idx}轮] DeepSeek 提炼新闻失败: {e}")
+
+        if mode in ("both", "meme"):
+            try:
+                meme_pool_raw = [t for t in topics if t.get("kind") in ("both", "meme")] or topics
+                unseen_meme_topics = [t for t in meme_pool_raw if t.get("title") not in meme_seen_titles]
+                if unseen_meme_topics:
+                    meme_batch = unseen_meme_topics[:95]
+                    memes = extract_memes_from_topics(meme_batch)
+                    for m in memes:
+                        _, is_new = upsert_meme(m, db_path=db_path)
+                        if is_new:
+                            meme_created += 1
+                        else:
+                            meme_updated += 1
+                    for t in meme_batch:
+                        if t.get("title"):
+                            meme_seen_titles.add(t["title"])
+            except Exception as e:
+                stage_errors.append(f"[第{round_idx}轮] DeepSeek 提炼热梗失败: {e}")
+
+    if mode in ("both", "meme") and (meme_created + meme_updated) > 0:
+        decayed = decay_trending_heat(db_path=db_path)
+
+    if total_topics_scanned == 0:
         summary = "热榜抓取为空，请检查服务器网络、已勾选平台或 DAILYHOT_API_URL。"
-        details = "\n".join(scrape_errors)
+        details = "\n".join(stage_errors)
         add_task_log("daily_scrape", "failed", summary, details, db_path=db_path)
         return {
             "ok": False,
             "summary": summary,
-            "errors": scrape_errors,
+            "errors": stage_errors,
+            "rounds_executed": rounds_executed,
             "news_created": 0,
             "meme_created": 0,
         }
 
-    news_created = news_updated = 0
-    meme_created = meme_updated = 0
-    decayed = 0
-    stage_errors: List[str] = list(scrape_errors)
-
-    if mode in ("both", "news"):
-        try:
-            recent_titles = get_recent_news_titles(days=3, db_path=db_path)
-            news_items = extract_news_from_topics(topics, news_date=today, recent_titles=recent_titles)
-            for n in news_items:
-                _, is_new = upsert_news(n, db_path=db_path)
-                if is_new:
-                    news_created += 1
-                else:
-                    news_updated += 1
-        except Exception as e:
-            stage_errors.append(f"DeepSeek 提炼新闻失败: {e}")
-
-    if mode in ("both", "meme"):
-        try:
-            memes = extract_memes_from_topics(topics)
-            for m in memes:
-                _, is_new = upsert_meme(m, db_path=db_path)
-                if is_new:
-                    meme_created += 1
-                else:
-                    meme_updated += 1
-            decayed = decay_trending_heat(db_path=db_path)
-        except Exception as e:
-            stage_errors.append(f"DeepSeek 提炼热梗失败: {e}")
-
-    ok = (news_created + news_updated + meme_created + meme_updated) > 0
-    arch_note = ""
-    if arch["archived_news"] or arch["archived_articles"]:
-        arch_note = f"；归档旧闻 {arch['archived_news']} 条/已发文章 {arch['archived_articles']} 篇"
+    ok = (news_created + news_updated + meme_created + meme_updated) > 0 or (
+        news_stage_ran_ok and (raw_skipped > 0 or news_skipped_dup > 0)
+    )
+    notes: List[str] = []
+    if raw_skipped or news_skipped_dup:
+        notes.append(f"已拦截旧闻/重复 {raw_skipped + news_skipped_dup} 条")
+    if arch["archived_news"] or arch["archived_articles"] or cleaned_dups:
+        notes.append(
+            f"归档旧闻 {arch['archived_news']} 条/已发文章 {arch['archived_articles']} 篇"
+            + (f"/清理重复 {cleaned_dups} 条" if cleaned_dups else "")
+        )
+    extra_note = ("；" + "；".join(notes)) if notes else ""
+    round_prefix = f"连续执行 {rounds_executed} 轮采集，" if rounds_executed > 1 else ""
 
     summary = (
-        f"扫描 {len(selected_platforms)} 个平台共 {len(topics)} 条热榜 → "
+        f"{round_prefix}扫描 {len(selected_platforms)} 个平台共 {total_topics_scanned} 条热榜 → "
         f"新闻 +{news_created}（更新 {news_updated}），"
-        f"热梗 +{meme_created}（更新 {meme_updated}，衰减 {decayed}）{arch_note}"
+        f"热梗 +{meme_created}（更新 {meme_updated}，衰减 {decayed}）{extra_note}"
     )
     if not ok and stage_errors:
         summary = f"采集完成但 AI 提炼失败：{stage_errors[-1]}"
@@ -280,9 +361,13 @@ def run_daily_scrape_pipeline(
     return {
         "ok": ok,
         "summary": summary,
-        "topics_count": len(topics),
+        "rounds_executed": rounds_executed,
+        "topics_count": total_topics_scanned,
         "news_created": news_created,
         "news_updated": news_updated,
+        "news_skipped_dup": news_skipped_dup,
+        "raw_skipped": raw_skipped,
+        "cleaned_duplicates": cleaned_dups,
         "meme_created": meme_created,
         "meme_updated": meme_updated,
         "decayed": decayed,

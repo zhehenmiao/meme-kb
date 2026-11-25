@@ -19,9 +19,11 @@ from app.config import (
     SCENE_TAGS,
     TARGET_PLATFORMS,
     WRITING_STYLES,
+    sanitize_xhs_text,
     settings,
 )
 from app.db import get_all_app_settings
+from app.dedup import shanghai_today
 
 MEME_SYSTEM_PROMPT = f"""你是一位极其懂中文互联网冲浪文化、网感拉满的爆款内容主理人。
 你的任务是从每日各平台热榜词条中，**精准提炼适合日常发帖、吐槽、写文章的网络热梗、流行句式、抽象热点或评论区金句**。
@@ -47,14 +49,17 @@ MEME_SYSTEM_PROMPT = f"""你是一位极其懂中文互联网冲浪文化、网�
 """
 
 NEWS_SYSTEM_PROMPT = f"""你是一位眼光毒辣、懂传播规律的新媒体主编。
-你的任务是从今天多平台抓回来的热榜词条中，**去重并筛选出 12~16 条最值得大众关注的新闻事件**，用来同时供给「小红书（吃瓜饭圈）」「公众号（AI科技+重磅热新闻）」「今日头条（全板块精华）」三个平台。
+你的任务是从今天多平台抓回来的新热榜词条中，**严格去重并筛选出最多 14 条真正全新、值得大众关注的今日新闻事件**，用来同时供给「小红书（吃瓜饭圈）」「公众号（AI科技+重磅热新闻）」「今日头条（全板块精华）」三个平台。
 
 要求：
-1. **跨平台合并去重**：同一件事在微博、抖音、头条都上榜时，只保留一条最清晰的表述。
-2. **必须均衡覆盖三大方向**（每类都要挑出最具爆款潜力的条目）：
-   - **科技AI 与重磅商业/大厂热新闻**（4~5 条）：遇到英文海外科技新闻（Hacker News/TechCrunch/The Verge/arXiv 等），**务必自动翻译成地道、有网感的中文标题和中文大白话摘要**！
-   - **娱乐吃瓜 / 饭圈热点 / 明星网红大瓜**（4~5 条）：专门挑讨论度最高、最好吃瓜吐槽的热点（给小红书用）。
-   - **社会热点 / 财经职场 / 国际时事 / 生活奇闻 / ACG游戏**（4~6 条）：挑最容易引发全民讨论的精华事件。
+1. **严格去重 & 宁缺毋滥（极其重要）**：
+   - 同一件事在微博、抖音、头条、百度都上榜时，只保留一条最清晰的表述。
+   - 凡是**近 4 天已收录旧闻清单**里已经出现过的事件，就算今天还挂在热榜上、换了媒体或改了标题说法，**一律跳过**（只有发生实质性重大新进展如“官方通报/宣判/重大反转”才算新事件）。
+   - **绝不凑数**：如果本轮新事件不多，输出 1~6 条甚至空数组 `[]` 都完全正常，千万不要为了凑数量而把昨天/上个时段的旧闻改写一遍！
+2. **均衡覆盖三大方向**（按实际新事件自然分配，有则选、无则不硬凑）：
+   - **科技AI 与重磅商业/大厂热新闻**：遇到英文海外科技新闻（Hacker News/TechCrunch/The Verge/arXiv 等），**务必自动翻译成地道、有网感的中文标题和中文大白话摘要**！
+   - **娱乐吃瓜 / 饭圈热点 / 明星网红大瓜**：专门挑讨论度最高、最好吃瓜吐槽的新热点（给小红书用）。
+   - **社会热点 / 财经职场 / 国际时事 / 生活奇闻 / ACG游戏**：挑最容易引发全民讨论的新事件。
 3. **category** 必须从以下列表中选 1 个：{json.dumps(NEWS_CATEGORIES, ensure_ascii=False)}
 4. **summary**：用 1~2 句大白话说清楚到底发生了什么（拒绝官腔）。
 5. **angle**：给写稿人一个**有活人感的切入点/吐槽角度**（比如网友都在笑什么、反转点在哪、和普通人有什么关系）。
@@ -77,6 +82,7 @@ PLATFORM_GUIDE = {
         "目标平台：小红书（娱乐吃瓜 / 饭圈热点 / 热门八卦图文，多图轮播笔记）。\n"
         "- 选题调性：专注吃瓜、饭圈大事件、网红明星与生活热议，**绝对不要写枯燥硬核科技/芯片/论文内容**。\n"
         "- **标题字数红线（极其重要）**：主标题和全部 3 个备选标题，每一条都必须**严格 ≤ 20 个字**（含标点与 Emoji，推荐 13~20 字；超过 20 字小红书无法发布！）。\n"
+        "- **小红书合规避审铁律（极其重要）**：主标题、备选标题、封面大字以及全部 `slides` 卡片文案中，**严禁直接出现「家暴、暴力、杀人、杀人犯、杀妻、抛尸、藏尸、杀害、凶杀、命案、惨案、血腥、死亡、自杀、性侵、吸毒、出轨、殴打、虐待、霸凌、投毒、诈骗、撞死、犯罪」等敏感/暴力词**！遇到敏感瓜必须用委婉、吃瓜化表达替代（如「又爆大瓜了！」「十年悬案反转」「彻底翻车」「离谱风波」「婚内风波」「细思极恐」「塌房实锤」等），绝不直白写出敏感词！\n"
         "- **字数与充实度硬要求**：正文必须写足 **900~1250 字**！不要一两句草草带过，请挑 4~5 个最炸裂的瓜，每个瓜用【带Emoji小标题】展开 **160~220 字**：讲清前因后果 + 离谱细节 + 网友神评反应 + 你自己的活人吐槽 + 自然埋入热梗，最后一段写一段走心/搞笑总结并抛一个评论区必吵的站队问题。"
     ),
     "wechat": (
@@ -88,6 +94,13 @@ PLATFORM_GUIDE = {
         "  * 关键事实、数字或反转句用 `**加粗**` 标亮（每段最多 1~2 处，不过度）；\n"
         "  * 每块结尾用 `> 锐评：...` 引用块给一句带热梗的毒舌/幽默神总结。"
     ),
+    "wechat_pic": (
+        "目标平台：微信公众号·贴图版（小绿书 / 微信图片消息：3:4 竖版轮播卡片 1080×1440 + 纯文字正文）。\n"
+        "- 选题调性：以 AI 科技前沿 + 重磅热新闻为主（同公众号定位），节奏轻快、适合滑图阅读。\n"
+        "- **标题字数红线（极其重要）**：主标题和全部 3 个备选标题，每一条都必须**严格 ≤ 30 个字**（含标点，推荐 14~28 字）。\n"
+        "- **纯文字正文硬要求（极其重要）**：正文 **550~900 字**，必须是 **100% 纯文字**！**严禁使用任何 Markdown 标记**（禁止 `##`、`**`、`>`、`- `、`---` 或 HTML 标签），请直接用自然空行分段，每条热点可用「🔥 热点一：……」或【简短小标题】开头，写清核心看点 + 一句带热梗的活人锐评，结尾抛一个评论区互动问题，方便直接复制进公众号「图片消息」发布框！\n"
+        "- **配图卡片要求**：slides 必须生成 **3~4 张**精华卡片（系统将自动渲染为 3:4 比例 1080×1440 竖图轮播卡片），每张卡片给足 3 条精炼看点 + 1 句热梗锐评。"
+    ),
     "toutiao": (
         "目标平台：今日头条（全网全领域精华大盘点）。\n"
         "- 选题调性：科技、社会、财经、国际、娱乐吃瓜全部融进去，每个领域只取今天最炸裂的 1~2 条精华，让读者三分钟看透今天全网大事。\n"
@@ -95,6 +108,42 @@ PLATFORM_GUIDE = {
         "- **排版与字数要求**：正文 **1000~1500 字**，用 `## 【1】板块标题` 串联各领域精华，核心亮点用 `**加粗**`，每条最后用 `> 神总结：...` 带一句热梗点评，结尾抛出开放话题引导头条评论区盖楼。"
     ),
 }
+
+
+def _strip_markdown_to_plain_text(text: str) -> str:
+    """Convert any stray Markdown markers into clean pure plain text for WeChat picture posts."""
+    lines = []
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if re.match(r"^[-*_]{3,}$", line):
+            continue
+        line = re.sub(r"^#{1,6}\s+", "", line)
+        line = re.sub(r"^>\s*", "", line)
+        line = re.sub(r"^[-*•]\s+", "", line)
+        line = re.sub(r"\*\*([^*]+)\*\*", r"\1", line)
+        line = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"\1", line)
+        line = re.sub(r"`([^`]+)`", r"\1", line)
+        lines.append(line)
+    # Collapse 3+ consecutive blank lines into double newline
+    cleaned = "\n".join(lines).strip()
+    return re.sub(r"\n{3,}", "\n\n", cleaned)
+
+
+def _sanitize_xhs_slides(slides: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for s in slides:
+        if not isinstance(s, dict):
+            continue
+        out.append(
+            {
+                **s,
+                "tag": sanitize_xhs_text(s.get("tag") or ""),
+                "headline": sanitize_xhs_text(s.get("headline") or ""),
+                "points": [sanitize_xhs_text(p) for p in (s.get("points") or [])],
+                "punchline": sanitize_xhs_text(s.get("punchline") or ""),
+            }
+        )
+    return out
 
 
 def clamp_title(title: str, platform: str) -> str:
@@ -325,7 +374,7 @@ def extract_news_from_topics(
 ) -> List[Dict[str, Any]]:
     if not topics:
         return []
-    today = news_date or datetime.now().strftime("%Y-%m-%d")
+    today = news_date or shanghai_today()
     news_topics = [t for t in topics if t.get("kind") in ("both", "news")] or topics
     lines = []
     for t in news_topics[:110]:
@@ -334,17 +383,17 @@ def extract_news_from_topics(
 
     dedup_block = ""
     if recent_titles:
-        shown = "\n".join(f"  * {title}" for title in recent_titles[:60])
+        shown = "\n".join(f"  * {title}" for title in recent_titles[:90])
         dedup_block = (
-            "\n\n【近 3 天已经报道/入库过的旧闻清单（严格避重）】\n"
-            "以下事件最近 3 天已经收录过。就算今天还在热榜上换了标题说法，除非今天发生了重大新反转/新进展，"
-            "否则一律跳过不要重复入选：\n"
+            "\n\n【近 4 天已入库旧闻清单（严格避重，禁止换标题重复输出）】\n"
+            "以下事件最近 4 天（含今日早些时段和昨天）已经收录过。就算今天还在热榜上挂着、换了媒体或改了措辞，"
+            "只要不是实质性的重大新进展/官方通报/反转，一律直接跳过！宁可少选或返回 [] 也绝不凑数：\n"
             f"{shown}\n"
         )
 
     user_prompt = (
-        f"今天是 {today}。请从以下多平台热榜中去重并整理出 10~16 条今日精选新事件：{dedup_block}\n"
-        "【今日抓取的多平台热榜】\n" + "\n".join(lines)
+        f"今天是 {today}。请从以下已初筛的新热榜中去重并挑选最多 14 条真正的今日全新事件（宁缺毋滥，不要重复旧闻）：{dedup_block}\n"
+        "【本轮新抓取的多平台热榜】\n" + "\n".join(lines)
     )
 
     client, model = _get_client()
@@ -434,7 +483,7 @@ def generate_human_article(
 说明：slides 请务必生成 **3~4 张**精华配图卡片内容，每张卡片给足 **3 条**具体看点，系统将用它们自动渲染成高颜值社媒配图（小红书 3:4 轮播图 / 公众号与头条 16:9 封面信息图）。
 """
 
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = shanghai_today()
     blocks: List[str] = [f"日期：{today}"]
     if news_items:
         blocks.append("【今日精选新闻素材】")
@@ -466,11 +515,23 @@ def generate_human_article(
     obj = json.loads(_strip_json_fences(resp.choices[0].message.content or "{}"))
 
     tags = [str(t).lstrip("#").strip() for t in (obj.get("tags") or []) if str(t).strip()]
-    alt_titles = [clamp_title(str(t).strip(), platform) for t in (obj.get("alt_titles") or []) if str(t).strip()]
+    raw_alt_titles = [str(t).strip() for t in (obj.get("alt_titles") or []) if str(t).strip()]
     used_memes = [str(t).strip() for t in (obj.get("used_meme_terms") or []) if str(t).strip()]
     slides = [s for s in (obj.get("slides") or []) if isinstance(s, dict) and s.get("headline")][:5]
     raw_title = str(obj.get("title") or f"{today} 今日热点速览").strip()
     body_content = str(obj.get("content") or "").strip()
+
+    if platform == "xiaohongshu":
+        # Strictly sanitize sensitive/violent wording on title, alt_titles, tags & cover/slide cards
+        raw_title = sanitize_xhs_text(raw_title)
+        raw_alt_titles = [sanitize_xhs_text(t) for t in raw_alt_titles]
+        tags = [sanitize_xhs_text(t) for t in tags]
+        slides = _sanitize_xhs_slides(slides)
+    elif platform == "wechat_pic":
+        # Enforce 100% clean plain text for WeChat picture / XiaoLvShu posts
+        body_content = _strip_markdown_to_plain_text(body_content)
+
+    alt_titles = [clamp_title(t, platform) for t in raw_alt_titles]
     if body_content and "AI" not in body_content[-45:] and "由 AI" not in body_content[-45:]:
         body_content = f"{body_content}\n\n{AI_DISCLAIMER_TEXT}"
 

@@ -10,6 +10,7 @@ import httpx
 
 from app.config import DEFAULT_ENABLED_PLATFORMS, PLATFORM_CATALOG, settings
 from app.db import get_all_app_settings
+from app.dedup import is_similar_title, is_timestamp_fresh, normalize_title, normalize_url
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,9 @@ def _fetch_one_via_dailyhot(
         title = (row.get("title") or "").strip()
         if not title:
             continue
+        ts_val = row.get("timestamp") or row.get("time") or row.get("pubDate")
+        if ts_val and not is_timestamp_fresh(ts_val, max_age_hours=30):
+            continue
         out.append(
             {
                 "platform_id": platform_id,
@@ -83,6 +87,8 @@ def _direct_bilibili(client: httpx.Client) -> List[Dict[str, str]]:
         for item in (r2.json().get("data") or {}).get("list") or []:
             title = (item.get("title") or "").strip()
             bvid = (item.get("bvid") or "").strip()
+            if item.get("pubdate") and not is_timestamp_fresh(item.get("pubdate"), max_age_hours=36):
+                continue
             if title:
                 out.append(
                     {
@@ -224,6 +230,9 @@ def _parse_rss_or_atom(xml_text: str, platform_id: str, platform_name: str, limi
         for item in items[:limit]:
             title = (item.findtext("title") or "").strip()
             link = (item.findtext("link") or "").strip()
+            pub = (item.findtext("pubDate") or item.findtext("{http://purl.org/dc/elements/1.1/}date") or "").strip()
+            if pub and not is_timestamp_fresh(pub, max_age_hours=30):
+                continue
             if title:
                 out.append(
                     {
@@ -246,6 +255,15 @@ def _parse_rss_or_atom(xml_text: str, platform_id: str, platform_name: str, limi
         link_el = entry.find("atom:link", ns)
         if link_el is None:
             link_el = entry.find("link")
+        pub_el = (
+            entry.find("atom:published", ns)
+            or entry.find("published")
+            or entry.find("atom:updated", ns)
+            or entry.find("updated")
+        )
+        pub_txt = (pub_el.text or "").strip() if pub_el is not None else ""
+        if pub_txt and not is_timestamp_fresh(pub_txt, max_age_hours=30):
+            continue
         title = (title_el.text or "").strip() if title_el is not None else ""
         link = (link_el.attrib.get("href") or (link_el.text or "")).strip() if link_el is not None else ""
         if title:
@@ -266,6 +284,8 @@ def _direct_hackernews(client: httpx.Client) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     if r.status_code == 200:
         for h in r.json().get("hits") or []:
+            if h.get("created_at_i") and not is_timestamp_fresh(h.get("created_at_i"), max_age_hours=30):
+                continue
             title = (h.get("title") or "").strip()
             url = (h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID', '')}").strip()
             if title:
@@ -307,6 +327,9 @@ def _direct_hf_papers(client: httpx.Client) -> List[Dict[str, str]]:
     if r.status_code == 200:
         for item in (r.json() or [])[:15]:
             paper = item.get("paper") or {}
+            pub_at = item.get("publishedAt") or paper.get("publishedAt")
+            if pub_at and not is_timestamp_fresh(pub_at, max_age_hours=36):
+                continue
             title = (item.get("title") or paper.get("title") or "").strip()
             pid = (paper.get("id") or "").strip()
             if title:
@@ -384,13 +407,22 @@ def fetch_all_hot_topics(
 
             items.extend(fetched)
 
-    # Deduplicate by title while preserving order
-    seen = set()
+    # Cross-platform fuzzy deduplication while preserving order
+    seen_norm = set()
+    seen_urls = set()
     deduped: List[Dict[str, str]] = []
     for it in items:
         t = it["title"]
-        if t not in seen:
-            seen.add(t)
-            deduped.append(it)
+        nt = normalize_title(t)
+        nu = normalize_url(it.get("url") or "")
+        if (nt and nt in seen_norm) or (nu and nu in seen_urls):
+            continue
+        if any(is_similar_title(t, prev["title"], dice_thresh=0.58, overlap_thresh=0.68, min_shared=3) for prev in deduped):
+            continue
+        if nt:
+            seen_norm.add(nt)
+        if nu:
+            seen_urls.add(nu)
+        deduped.append(it)
 
     return deduped, errors

@@ -307,11 +307,46 @@ def _render_toutiao_html(article: Dict[str, Any], theme: Dict[str, str]) -> str:
     return "\n".join(blocks)
 
 
+def _render_plain_text_preview(article: Dict[str, Any], theme: Dict[str, str]) -> str:
+    """Clean plain-text preview HTML for WeChat Picture Mode (wechat_pic) — zero rich styling, pure text paragraphs."""
+    content = str(article.get("content") or "").strip()
+    tags = article.get("tags") or []
+    blocks: List[str] = []
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(("声明：", "声明:", "注：本文", "本文内容及配图由 AI")):
+            blocks.append(
+                f'<p style="margin:18px 0 6px;padding-top:10px;border-top:1px solid {theme["border"]};'
+                f'font-size:12px;line-height:1.6;color:{theme["muted"]};">{html.escape(line)}</p>'
+            )
+        else:
+            blocks.append(
+                f'<p style="margin:0 0 12px;font-size:15px;line-height:1.85;color:{theme["text"]};">'
+                f'{html.escape(line)}</p>'
+            )
+    if "AI" not in content[-50:] and "ai" not in content[-50:]:
+        blocks.append(
+            f'<p style="margin:18px 0 6px;padding-top:10px;border-top:1px solid {theme["border"]};'
+            f'font-size:12px;line-height:1.6;color:{theme["muted"]};">{html.escape(AI_DISCLAIMER_TEXT)}</p>'
+        )
+    if tags:
+        tag_str = " ".join(f"#{html.escape(str(t).lstrip('#'))}" for t in tags[:8])
+        blocks.append(f'<p style="margin-top:14px;font-size:13px;color:{theme["primary"]};">{tag_str}</p>')
+    return (
+        f'<div style="font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\',\'Microsoft YaHei\',sans-serif;'
+        f'white-space:normal;color:{theme["text"]};">\n' + "\n".join(blocks) + "\n</div>"
+    )
+
+
 def render_article_html(article: Dict[str, Any], theme_id: str = "ba_sky") -> str:
     """Render platform-appropriate formatted HTML for preview, rich-text copy, and publishing agents."""
     theme = LAYOUT_THEMES.get(theme_id) or LAYOUT_THEMES["ba_sky"]
     platform = article.get("platform") or "wechat"
     if platform == "toutiao":
         return _render_toutiao_html(article, theme)
+    if platform == "wechat_pic":
+        return _render_plain_text_preview(article, theme)
     # Both WeChat and Xiaohongshu preview render cleanly with our inline theme
     return _render_wechat_html(article, theme)

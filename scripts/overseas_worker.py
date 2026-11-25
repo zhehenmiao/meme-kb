@@ -14,13 +14,15 @@ Usage:
 """
 
 import argparse
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
 import os
 import sys
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from typing import Dict, List
+from typing import Any, Dict, List
 
 HEADERS = {
     "User-Agent": (
@@ -37,6 +39,40 @@ def http_get(url: str, timeout: int = 15) -> str:
         return resp.read().decode("utf-8", errors="ignore")
 
 
+def is_timestamp_fresh(ts_val: Any, max_age_hours: int = 30) -> bool:
+    """Reject stale RSS/API items older than max_age_hours (default 30h)."""
+    if ts_val is None or ts_val == "":
+        return True
+    try:
+        dt = None
+        if isinstance(ts_val, (int, float)):
+            num = float(ts_val)
+            if num > 1e12:
+                num /= 1000.0
+            dt = datetime.fromtimestamp(num, tz=timezone.utc)
+        else:
+            s = str(ts_val).strip()
+            if s.isdigit():
+                num = float(s)
+                if num > 1e12:
+                    num /= 1000.0
+                dt = datetime.fromtimestamp(num, tz=timezone.utc)
+            else:
+                try:
+                    dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                except Exception:
+                    dt = parsedate_to_datetime(s)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+        if dt is None:
+            return True
+        return (datetime.now(timezone.utc) - dt.astimezone(timezone.utc)).total_seconds() <= max_age_hours * 3600
+    except Exception:
+        return True
+
+
 def parse_rss_or_atom(xml_text: str, platform_id: str, platform_name: str, limit: int = 18) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     root = ET.fromstring(xml_text)
@@ -44,6 +80,9 @@ def parse_rss_or_atom(xml_text: str, platform_id: str, platform_name: str, limit
     items = root.findall(".//item")
     if items:
         for item in items[:limit]:
+            pub = (item.findtext("pubDate") or item.findtext("{http://purl.org/dc/elements/1.1/}date") or "").strip()
+            if pub and not is_timestamp_fresh(pub, max_age_hours=30):
+                continue
             title = (item.findtext("title") or "").strip()
             link = (item.findtext("link") or "").strip()
             if title:
@@ -53,6 +92,15 @@ def parse_rss_or_atom(xml_text: str, platform_id: str, platform_name: str, limit
     ns = {"atom": "http://www.w3.org/2005/Atom"}
     entries = root.findall("atom:entry", ns) or root.findall(".//entry")
     for entry in entries[:limit]:
+        pub_el = (
+            entry.find("atom:published", ns)
+            or entry.find("published")
+            or entry.find("atom:updated", ns)
+            or entry.find("updated")
+        )
+        pub_txt = (pub_el.text or "").strip() if pub_el is not None else ""
+        if pub_txt and not is_timestamp_fresh(pub_txt, max_age_hours=30):
+            continue
         title_el = entry.find("atom:title", ns)
         if title_el is None:
             title_el = entry.find("title")
@@ -70,6 +118,8 @@ def fetch_hackernews() -> List[Dict[str, str]]:
     data = json.loads(http_get("https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=20"))
     out = []
     for h in data.get("hits") or []:
+        if h.get("created_at_i") and not is_timestamp_fresh(h.get("created_at_i"), max_age_hours=30):
+            continue
         title = (h.get("title") or "").strip()
         url = (h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID', '')}").strip()
         if title:
@@ -98,6 +148,9 @@ def fetch_hf_papers() -> List[Dict[str, str]]:
     out = []
     for item in (data or [])[:15]:
         paper = item.get("paper") or {}
+        pub_at = item.get("publishedAt") or paper.get("publishedAt")
+        if pub_at and not is_timestamp_fresh(pub_at, max_age_hours=36):
+            continue
         title = (item.get("title") or paper.get("title") or "").strip()
         pid = (paper.get("id") or "").strip()
         if title:

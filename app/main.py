@@ -33,6 +33,7 @@ from app.db import (
     add_task_log,
     archive_expired_content,
     create_article,
+    deduplicate_active_news,
     delete_article,
     delete_meme,
     delete_news,
@@ -41,7 +42,8 @@ from app.db import (
     get_article,
     get_meme,
     get_news_by_ids,
-    get_recent_news_titles,
+    get_recent_news_records,
+    get_recent_seen_topics,
     get_stats,
     init_db,
     list_archive_dates,
@@ -51,12 +53,14 @@ from app.db import (
     query_articles,
     query_memes,
     query_news,
+    record_seen_topics,
     set_app_settings,
     update_article,
     update_meme_by_id,
     upsert_meme,
     upsert_news,
 )
+from app.dedup import filter_unseen_raw_topics, is_duplicate_news, shanghai_today
 from app.extractor import (
     generate_dialogue_for_term,
     generate_human_article,
@@ -77,6 +81,7 @@ from app.scheduler import (
     SHANGHAI_TZ,
     format_scrape_times,
     get_runtime_delay_minutes,
+    get_runtime_scrape_runs,
     get_runtime_scrape_times,
     parse_scrape_times,
     reschedule_all_scrape_jobs,
@@ -313,7 +318,7 @@ class ArticleGenerateReq(BaseModel):
 
 
 class ArticleGenerateAllReq(BaseModel):
-    platforms: List[str] = Field(default_factory=lambda: ["xiaohongshu", "wechat", "toutiao"])
+    platforms: List[str] = Field(default_factory=lambda: ["xiaohongshu", "wechat", "wechat_pic", "toutiao"])
     meme_ids: List[int] = Field(default_factory=list)
     auto_mix_meme_kb: bool = True
     style: str = "casual_roast"
@@ -374,6 +379,7 @@ class SettingsUpdateReq(BaseModel):
     scrape_cron_hour: Optional[int] = Field(default=None, ge=0, le=23)
     scrape_cron_minute: Optional[int] = Field(default=None, ge=0, le=59)
     scrape_times: Optional[str] = None
+    scrape_runs_per_trigger: Optional[int] = Field(default=None, ge=1, le=5)
     auto_gen_delay_minutes: Optional[int] = Field(default=None, ge=0, le=120)
     auto_gen_only_last_slot: Optional[bool] = None
     enabled_platforms: Optional[List[str]] = None
@@ -433,6 +439,7 @@ def meta():
         "llm_configured": bool(llm_cfg["api_key"]),
         "llm_model": llm_cfg["model"],
         "scrape_times": format_scrape_times(times),
+        "scrape_runs_per_trigger": get_runtime_scrape_runs(),
         "cron_schedule": f"{format_scrape_times(times)} (Asia/Shanghai)",
     }
 
@@ -468,6 +475,7 @@ def read_settings():
         "scrape_cron_hour": first_h,
         "scrape_cron_minute": first_m,
         "scrape_times": format_scrape_times(times),
+        "scrape_runs_per_trigger": get_runtime_scrape_runs(),
         "auto_gen_delay_minutes": get_runtime_delay_minutes(),
         "auto_gen_only_last_slot": saved.get("auto_gen_only_last_slot", "true") != "false",
         "enabled_platforms": get_enabled_platforms(),
@@ -507,6 +515,8 @@ def update_settings(req: SettingsUpdateReq):
         updates["scrape_cron_hour"] = str(h)
         updates["scrape_cron_minute"] = str(m)
         updates["scrape_times"] = f"{h:02d}:{m:02d}"
+    if req.scrape_runs_per_trigger is not None:
+        updates["scrape_runs_per_trigger"] = str(req.scrape_runs_per_trigger)
     if req.auto_gen_delay_minutes is not None:
         updates["auto_gen_delay_minutes"] = str(req.auto_gen_delay_minutes)
     if req.auto_gen_only_last_slot is not None:
@@ -610,23 +620,43 @@ def ingest_remote_topics(req: IngestTopicsReq, background_tasks: BackgroundTasks
     raw_topics = [t.model_dump() for t in req.topics]
 
     def _job() -> Dict[str, Any]:
-        today = datetime.now().strftime("%Y-%m-%d")
-        news_created = news_updated = 0
+        today = shanghai_today()
+        news_created = news_updated = news_skipped_dup = raw_skipped = 0
         meme_created = meme_updated = 0
         errors: List[str] = []
+        news_stage_ran_ok = False
 
         if req.mode in ("news", "both"):
             try:
                 from app.extractor import extract_news_from_topics
 
-                recent_titles = get_recent_news_titles(days=3)
-                news_items = extract_news_from_topics(raw_topics, news_date=today, recent_titles=recent_titles)
-                for n in news_items:
-                    _, is_new = upsert_news(n)
-                    if is_new:
-                        news_created += 1
-                    else:
-                        news_updated += 1
+                recent_news = get_recent_news_records(days=4)
+                seen_topics = get_recent_seen_topics(days=3)
+                fresh_topics, raw_skipped = filter_unseen_raw_topics(raw_topics, seen_topics, recent_news)
+                if fresh_topics:
+                    recent_prompt_items = [
+                        f"[{r.get('news_date', '')}] {r.get('title', '')}"
+                        + (f"（{str(r.get('summary') or '')[:36]}）" if r.get("summary") else "")
+                        for r in recent_news[:90]
+                    ]
+                    news_items = extract_news_from_topics(
+                        fresh_topics,
+                        news_date=today,
+                        recent_titles=recent_prompt_items,
+                    )
+                    known_pool: List[Dict[str, Any]] = list(recent_news)
+                    for n in news_items:
+                        if is_duplicate_news(n, known_pool):
+                            news_skipped_dup += 1
+                            continue
+                        saved_n, is_new = upsert_news(n)
+                        known_pool.append(saved_n)
+                        if is_new:
+                            news_created += 1
+                        else:
+                            news_updated += 1
+                    record_seen_topics(fresh_topics, seen_date=today)
+                news_stage_ran_ok = True
             except Exception as e:
                 errors.append(f"DeepSeek 翻译提炼海外新闻失败: {e}")
 
@@ -644,10 +674,13 @@ def ingest_remote_topics(req: IngestTopicsReq, background_tasks: BackgroundTasks
             except Exception as e:
                 errors.append(f"DeepSeek 提炼热梗失败: {e}")
 
-        ok = (news_created + news_updated + meme_created + meme_updated) > 0
+        ok = (news_created + news_updated + meme_created + meme_updated) > 0 or (
+            news_stage_ran_ok and (raw_skipped > 0 or news_skipped_dup > 0)
+        )
+        dup_note = f"，拦截旧闻/重复 {raw_skipped + news_skipped_dup} 条" if (raw_skipped or news_skipped_dup) else ""
         summary = (
             f"接收 [{req.source_label}] 上报 {len(raw_topics)} 条海外线索 → "
-            f"汉化入库新闻 +{news_created}（更新 {news_updated}）"
+            f"汉化入库新闻 +{news_created}（更新 {news_updated}）{dup_note}"
             + (f"，热梗 +{meme_created}" if req.mode in ("meme", "both") else "")
         )
         if not ok and errors:
@@ -658,6 +691,8 @@ def ingest_remote_topics(req: IngestTopicsReq, background_tasks: BackgroundTasks
             "summary": summary,
             "news_created": news_created,
             "news_updated": news_updated,
+            "news_skipped_dup": news_skipped_dup,
+            "raw_skipped": raw_skipped,
             "meme_created": meme_created,
             "errors": errors,
         }
@@ -800,6 +835,7 @@ def generate_all_platforms_job(req: ArticleGenerateAllReq, background_tasks: Bac
         style_defaults = {
             "xiaohongshu": req.style or "casual_roast",
             "wechat": "sharp_comment" if req.style == "casual_roast" else req.style,
+            "wechat_pic": "briefing_fun" if req.style == "casual_roast" else req.style,
             "toutiao": "briefing_fun" if req.style == "casual_roast" else req.style,
         }
 
@@ -837,16 +873,16 @@ def generate_all_platforms_job(req: ArticleGenerateAllReq, background_tasks: Bac
 
         ok = len(created_articles) > 0
         titles = " / ".join(f"《{a['title']}》" for a in created_articles)
-        summary = f"三平台一键生成完成（成功 {len(created_articles)}/{len(req.platforms)} 篇）：{titles}"
+        summary = f"全平台一键生成完成（成功 {len(created_articles)}/{len(req.platforms)} 篇）：{titles}"
         if not ok and errors:
-            summary = f"三平台批量生成失败：{errors[0]}"
+            summary = f"全平台批量生成失败：{errors[0]}"
         add_task_log("generate_all", "success" if ok else "failed", summary, details="\n".join(errors))
         return {"ok": ok, "summary": summary, "articles": created_articles, "errors": errors}
 
     return _enqueue_job(
         background_tasks,
         kind="generate_all",
-        start_summary="DeepSeek 正在按三平台定位分别选题并生成小红书 / 公众号 / 今日头条三篇文章...",
+        start_summary="DeepSeek 正在按各平台定位分别选题并生成小红书 / 公众号 / 公众号贴图版 / 今日头条文章...",
         fn=_job,
     )
 
@@ -984,10 +1020,13 @@ def get_archive_for_date(target_date: str):
 
 @app.post("/api/archive/run", dependencies=[Depends(verify_admin_auth)])
 def trigger_archive_now():
-    """Manually archive expired news (before today) and published articles into the Date Archive."""
-    today = datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    """Manually archive expired news (before today) and published articles, plus deduplicate active news."""
+    today = shanghai_today()
     res = archive_expired_content(keep_date=today)
-    summary = f"归档完成：已归档过期新闻 {res['archived_news']} 条、已发布文章 {res['archived_articles']} 篇"
+    removed_dups = deduplicate_active_news(days=4)
+    res["removed_duplicates"] = removed_dups
+    dup_note = f"、清理重复新闻 {removed_dups} 条" if removed_dups else ""
+    summary = f"归档完成：已归档过期新闻 {res['archived_news']} 条、已发布文章 {res['archived_articles']} 篇{dup_note}"
     add_task_log("archive_run", "success", summary)
     return {"ok": True, "summary": summary, **res}
 
@@ -1091,13 +1130,20 @@ def export_prompt(
 def trigger_scrape(
     background_tasks: BackgroundTasks,
     mode: str = Query(default="both", description="both / news / meme"),
+    rounds: Optional[int] = Query(default=None, ge=1, le=5, description="可选：本次连续抓取轮数（默认读系统配置）"),
 ):
     label_map = {"both": "每日新闻 + 热梗双通道", "news": "每日新闻", "meme": "每日热梗"}
+    eff_rounds = rounds if rounds is not None else get_runtime_scrape_runs()
+    run_fn = (
+        (lambda: run_daily_scrape_pipeline(mode=mode, rounds=rounds))
+        if rounds is not None
+        else (lambda: run_daily_scrape_pipeline(mode=mode))
+    )
     return _enqueue_job(
         background_tasks,
         kind="scrape",
-        start_summary=f"已启动后台采集（{label_map.get(mode, '双通道')}），完成后自动刷新...",
-        fn=lambda: run_daily_scrape_pipeline(mode=mode),
+        start_summary=f"已启动后台采集（{label_map.get(mode, '双通道')}，连续 {eff_rounds} 轮），完成后自动刷新...",
+        fn=run_fn,
     )
 
 

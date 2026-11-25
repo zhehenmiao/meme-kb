@@ -502,7 +502,7 @@
               ✨ 生成当前平台文章
             </button>
             <button class="btn-hot" id="genAllBtn" style="width:100%;justify-content:center;padding:10px 16px;font-size:13px" onclick="triggerGenerateAllPlatforms()">
-              🚀 一键三平台全生成（小红书 + 公众号 + 今日头条）
+              🚀 一键四平台全生成（小红书 + 公众号 + 贴图版 + 今日头条）
             </button>
           </div>
         </div>
@@ -797,6 +797,13 @@
           ⏰ 全自动每日流水线 & 出稿手机提醒（支持多轮攒料 + 延迟出稿）
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px">
+          <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center">
+            <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px">
+              🔁 单次触发连续抓取
+              <input type="number" id="cfgScrapeRuns" min="1" max="5" value="2" style="width:68px;padding:4px 8px" />
+              次（自动补漏并翻倍覆盖热榜，已抓内容自动去重）
+            </label>
+          </div>
           <label style="margin:0;color:var(--ba-navy);display:inline-flex;align-items:center;gap:6px;cursor:pointer">
             <input type="checkbox" id="cfgAutoGen" style="accent-color:var(--ba-blue)" />
             每日定时采集完成后，自动生成小红书 + 公众号 + 今日头条三篇文章（严格只用当天新料 + 3天语义避重）
@@ -996,12 +1003,14 @@
     const PLATFORM_LABELS = {
       xiaohongshu: '📕 小红书',
       wechat: '💬 公众号',
+      wechat_pic: '🖼️ 公众号·贴图版',
       toutiao: '🗞️ 今日头条',
     };
 
     const PLATFORM_HINTS = {
-      xiaohongshu: '选题规则：自动选「娱乐吃瓜 / 饭圈热点 / 生活奇闻 / 社会热事」，自动过滤硬核科技AI',
-      wechat: '选题规则：自动选「科技AI」为主 + 黄仁勋/大厂等重磅财经国际热新闻（过滤纯饭圈）',
+      xiaohongshu: '选题规则：自动选「娱乐吃瓜 / 饭圈热点 / 生活奇闻 / 社会热事」，自动过滤硬核科技AI + 封面标题避敏脱敏',
+      wechat: '选题规则：自动选「科技AI」为主 + 重磅财经国际热新闻（2.35:1 封面 + 微信精排 HTML，过滤纯饭圈）',
+      wechat_pic: '小绿书贴图版：AI科技 + 重磅热新闻，生成 3:4 竖版卡片 (1080×1440) + 100% 纯文字正文（标题≤30字）',
       toutiao: '选题规则：全板块（科技/社会/财经/国际/娱乐吃瓜）各取 1~2 条当日最高热度精华',
     };
 
@@ -1479,7 +1488,9 @@
 
       document.getElementById('previewModalTitle').textContent = a.platform === 'xiaohongshu'
         ? '📱 小红书笔记与轮播卡片预览'
-        : '📱 最终排版预览（微信 / 头条图文混排直出）';
+        : (a.platform === 'wechat_pic'
+          ? '🖼️ 公众号贴图版预览（3:4 竖图 1080×1440 + 纯文字）'
+          : '📱 最终排版预览（微信 / 头条图文混排直出）');
 
       // Render clickable alt_titles for 1-click headline swap
       const alts = (a.alt_titles || []).filter(t => t && t !== a.title);
@@ -1512,10 +1523,13 @@
       const zipBtn = imgs.length
         ? `<button onclick="downloadImagesZip(${a.id})">⬇️ 下载全部配图 ZIP (${imgs.length}张)</button>`
         : '';
-      if (a.platform === 'xiaohongshu') {
+      if (a.platform === 'xiaohongshu' || a.platform === 'wechat_pic') {
+        const copyLabel = a.platform === 'wechat_pic'
+          ? '📋 一键复制纯文字 + #标签（贴图版专用）'
+          : '📋 一键复制小红书纯文 + #标签';
         actBox.innerHTML = `
           ${zipBtn}
-          <button class="btn-primary" onclick="copyArticle(${a.id})">📋 一键复制小红书纯文 + #标签</button>
+          <button class="btn-primary" onclick="copyArticle(${a.id})">${copyLabel}</button>
         `;
       } else {
         actBox.innerHTML = `
@@ -1640,7 +1654,7 @@
       navigator.clipboard.writeText(txt).then(() => showToast('已复制标题、正文与话题标签'));
     }
 
-    const PLATFORM_TITLE_LIMITS = { xiaohongshu: 20, wechat: 30, toutiao: 30 };
+    const PLATFORM_TITLE_LIMITS = { xiaohongshu: 20, wechat: 30, wechat_pic: 30, toutiao: 30 };
 
     function updateEditTitleCounter() {
       const plat = document.getElementById('artEditPlatform').value || 'xiaohongshu';
@@ -1730,10 +1744,10 @@
 
     async function triggerGenerateAllPlatforms() {
       const btn = document.getElementById('genAllBtn');
-      btn.disabled = true; btn.textContent = '⏳ 正在分平台智能选题并生成 3 篇文章（约 40~80 秒）...';
+      btn.disabled = true; btn.textContent = '⏳ 正在分平台智能选题并生成 4 篇文章（约 50~90 秒）...';
       try {
         const payload = {
-          platforms: ['xiaohongshu', 'wechat', 'toutiao'],
+          platforms: ['xiaohongshu', 'wechat', 'wechat_pic', 'toutiao'],
           meme_ids: Array.from(state.pickedMemes.keys()),
           auto_mix_meme_kb: document.getElementById('autoMixMemeKb').checked,
           style: document.getElementById('genStyle').value,
@@ -1741,16 +1755,16 @@
           auto_ready: document.getElementById('genAutoReady').checked,
         };
         const res = await api('/api/articles/generate-all', { method: 'POST', body: JSON.stringify(payload) });
-        showToast(res.summary || '正在后台批量生成三平台文章...');
+        showToast(res.summary || '正在后台批量生成四平台文章...');
         if (res.job_id) {
           const done = await pollJobUntilDone(res.job_id);
-          showToast(done.summary || '三平台生成完成');
+          showToast(done.summary || '四平台生成完成');
         }
         await Promise.all([loadArticles(), loadStats()]);
       } catch (e) {
         showToast(e.message);
       } finally {
-        btn.disabled = false; btn.textContent = '🚀 一键三平台全生成（小红书 + 公众号 + 今日头条）';
+        btn.disabled = false; btn.textContent = '🚀 一键四平台全生成（小红书 + 公众号 + 贴图版 + 今日头条）';
       }
     }
 
@@ -2068,6 +2082,7 @@
         document.getElementById('cfgBaseUrl').value = s.llm_base_url || 'https://api.deepseek.com';
         document.getElementById('cfgModel').value = s.llm_model || 'deepseek-chat';
         document.getElementById('cfgScrapeTimes').value = s.scrape_times || '08:30, 12:30, 18:30';
+        document.getElementById('cfgScrapeRuns').value = s.scrape_runs_per_trigger ?? 2;
         document.getElementById('cfgDelayMin').value = s.auto_gen_delay_minutes ?? 5;
         document.getElementById('cfgOnlyLastSlot').checked = s.auto_gen_only_last_slot !== false;
         document.getElementById('cfgDomain').value = s.public_domain || 'meme.cgzhm.top';
@@ -2122,6 +2137,7 @@
         llm_model: document.getElementById('cfgModel').value.trim(),
         public_domain: document.getElementById('cfgDomain').value.trim(),
         scrape_times: document.getElementById('cfgScrapeTimes').value.trim(),
+        scrape_runs_per_trigger: parseInt(document.getElementById('cfgScrapeRuns').value || '2', 10),
         auto_gen_delay_minutes: parseInt(document.getElementById('cfgDelayMin').value || '5', 10),
         auto_gen_only_last_slot: document.getElementById('cfgOnlyLastSlot').checked,
       };

@@ -5,6 +5,13 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import settings
+from app.dedup import (
+    is_duplicate_news,
+    normalize_title,
+    normalize_url,
+    shanghai_date_offset,
+    shanghai_today,
+)
 
 
 def now_iso() -> str:
@@ -131,11 +138,23 @@ def init_db(db_path: Optional[str] = None) -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS seen_topics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                norm_title TEXT NOT NULL,
+                raw_title TEXT NOT NULL DEFAULT '',
+                norm_url TEXT NOT NULL DEFAULT '',
+                platform_id TEXT NOT NULL DEFAULT '',
+                seen_date TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_memes_source_type ON memes(source_type);
             CREATE INDEX IF NOT EXISTS idx_memes_heat ON memes(heat_score DESC);
             CREATE INDEX IF NOT EXISTS idx_memes_blocked ON memes(is_blocked);
             CREATE INDEX IF NOT EXISTS idx_news_date ON daily_news(news_date DESC, heat_score DESC);
             CREATE INDEX IF NOT EXISTS idx_articles_status ON articles(status, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_seen_topics_date ON seen_topics(seen_date DESC);
+            CREATE INDEX IF NOT EXISTS idx_seen_topics_norm_title ON seen_topics(norm_title);
             """
         )
         # Safe online migration for existing DBs upgrading from v2.0 -> v2.2
@@ -429,7 +448,7 @@ def set_app_settings(updates: Dict[str, str], db_path: Optional[str] = None) -> 
 
 
 def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = shanghai_today()
     with get_conn(db_path) as conn:
         total = conn.execute("SELECT COUNT(*) FROM memes WHERE is_blocked = 0").fetchone()[0]
         classic = conn.execute(
@@ -475,7 +494,7 @@ def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
 
 def upsert_news(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Dict[str, Any], bool]:
     title = str(data.get("title") or "").strip()[:160]
-    news_date = str(data.get("news_date") or datetime.now().strftime("%Y-%m-%d")).strip()
+    news_date = str(data.get("news_date") or shanghai_today()).strip()
     summary = str(data.get("summary") or "").strip()[:500]
     angle = str(data.get("angle") or "").strip()[:300]
     category = str(data.get("category") or "社会热点").strip()[:30]
@@ -579,24 +598,143 @@ def query_news(
     return {"total": total, "items": [dict(r) for r in rows], "dates": dates}
 
 
-def get_recent_news_titles(days: int = 3, db_path: Optional[str] = None) -> List[str]:
-    """Return recent news titles from the past N days (including archived & used) for AI semantic dedup."""
+def get_recent_news_records(days: int = 4, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Return recent news records from the past N days (including archived & used) for multi-layer dedup."""
+    cutoff = shanghai_date_offset(max(1, days))
     with get_conn(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT DISTINCT title FROM daily_news
-            WHERE news_date >= date('now', 'localtime', ?)
-            ORDER BY id DESC
-            LIMIT 120
+            SELECT id, title, summary, source_url, news_date, is_archived, is_used, heat_score
+            FROM daily_news
+            WHERE news_date >= ?
+            ORDER BY news_date DESC, id DESC
+            LIMIT 250
             """,
-            (f"-{max(1, days)} days",),
+            (cutoff,),
         ).fetchall()
-        return [r[0] for r in rows if r[0]]
+        return [dict(r) for r in rows]
+
+
+def get_recent_news_titles(days: int = 4, db_path: Optional[str] = None) -> List[str]:
+    """Return recent news titles from the past N days (including archived & used) for AI semantic dedup."""
+    records = get_recent_news_records(days=days, db_path=db_path)
+    seen = set()
+    out: List[str] = []
+    for r in records:
+        t = r.get("title") or ""
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out[:120]
+
+
+def get_recent_seen_topics(days: int = 3, db_path: Optional[str] = None) -> List[Dict[str, str]]:
+    """Return raw topic fingerprints seen in the past N days so persistent hot-board items aren't re-processed."""
+    cutoff = shanghai_date_offset(max(1, days))
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT norm_title, raw_title, norm_url, platform_id, seen_date
+            FROM seen_topics
+            WHERE seen_date >= ?
+            ORDER BY id DESC
+            LIMIT 1500
+            """,
+            (cutoff,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def record_seen_topics(
+    topics: List[Dict[str, str]],
+    seen_date: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> int:
+    """Persist processed raw hot-board topics into seen_topics and prune records older than 14 days."""
+    if not topics:
+        return 0
+    day = seen_date or shanghai_today()
+    prune_before = shanghai_date_offset(14)
+    ts = now_iso()
+    inserted = 0
+    with get_conn(db_path) as conn:
+        conn.execute("DELETE FROM seen_topics WHERE seen_date < ?", (prune_before,))
+        existing = {
+            r[0]
+            for r in conn.execute(
+                "SELECT norm_title FROM seen_topics WHERE seen_date = ?", (day,)
+            ).fetchall()
+        }
+        for it in topics:
+            raw_title = str(it.get("title") or "").strip()[:240]
+            nt = normalize_title(raw_title)
+            if not nt or nt in existing:
+                continue
+            nu = normalize_url(it.get("url") or "")[:500]
+            pid = str(it.get("platform_id") or it.get("platform") or "").strip()[:40]
+            conn.execute(
+                """
+                INSERT INTO seen_topics (norm_title, raw_title, norm_url, platform_id, seen_date, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (nt, raw_title, nu, pid, day, ts),
+            )
+            existing.add(nt)
+            inserted += 1
+    return inserted
+
+
+def deduplicate_active_news(days: int = 4, db_path: Optional[str] = None) -> int:
+    """Remove duplicate unarchived news items (both same-day paraphrases & repeats of recent archived news).
+    Always keeps used items first, then higher heat_score, then earlier id.
+    """
+    cutoff = shanghai_date_offset(max(1, days))
+    with get_conn(db_path) as conn:
+        archived_recent = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, title, summary, source_url, news_date
+                FROM daily_news
+                WHERE is_archived = 1 AND news_date >= ?
+                ORDER BY news_date DESC, id DESC
+                LIMIT 200
+                """,
+                (cutoff,),
+            ).fetchall()
+        ]
+        active_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, title, summary, source_url, news_date, is_used, heat_score
+                FROM daily_news
+                WHERE is_archived = 0
+                ORDER BY is_used DESC, heat_score DESC, id ASC
+                """
+            ).fetchall()
+        ]
+        kept: List[Dict[str, Any]] = list(archived_recent)
+        dup_ids: List[int] = []
+        for row in active_rows:
+            if row.get("is_used"):
+                # Never delete a news item that has already been used to generate an article
+                kept.append(row)
+                continue
+            if is_duplicate_news(row, kept):
+                dup_ids.append(int(row["id"]))
+            else:
+                kept.append(row)
+
+        if dup_ids:
+            placeholders = ",".join("?" for _ in dup_ids)
+            conn.execute(f"DELETE FROM daily_news WHERE id IN ({placeholders})", dup_ids)
+        return len(dup_ids)
 
 
 def archive_expired_content(keep_date: Optional[str] = None, db_path: Optional[str] = None) -> Dict[str, int]:
     """Archive expired news (news_date < today) and published articles (status='published') into date archive."""
-    cutoff = keep_date or datetime.now().strftime("%Y-%m-%d")
+    cutoff = keep_date or shanghai_today()
     ts = now_iso()
     with get_conn(db_path) as conn:
         c_news = conn.execute(
@@ -702,7 +840,7 @@ def _article_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
 
 def create_article(data: Dict[str, Any], db_path: Optional[str] = None) -> Dict[str, Any]:
     ts = now_iso()
-    article_date = str(data.get("article_date") or datetime.now().strftime("%Y-%m-%d"))
+    article_date = str(data.get("article_date") or shanghai_today())
     with get_conn(db_path) as conn:
         cur = conn.execute(
             """

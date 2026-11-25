@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from PIL import Image, ImageDraw, ImageFont
 
-from app.config import DATA_DIR
+from app.config import DATA_DIR, sanitize_xhs_text
 from app.db import get_all_app_settings
 
 logger = logging.getLogger(__name__)
@@ -308,10 +308,19 @@ def _fallback_slides_from_content(article: Dict[str, Any]) -> List[Dict[str, Any
     return slides[:3]
 
 
-def _render_xhs_cover(article: Dict[str, Any], slides: List[Dict[str, Any]], out_path: Path, theme_id: str = "ba_sky") -> None:
-    """1080x1440 Xiaohongshu 3:4 high-CTR magazine cover (rich middle preview list, zero dead void)."""
+def _render_xhs_cover(
+    article: Dict[str, Any],
+    slides: List[Dict[str, Any]],
+    out_path: Path,
+    theme_id: str = "ba_sky",
+    platform: str = "xiaohongshu",
+) -> None:
+    """1080x1440 (3:4) portrait magazine cover for Xiaohongshu & WeChat Picture Mode (小绿书)."""
     W, H = 1080, 1440
     pal = _get_card_palette(theme_id)
+    is_xhs = platform == "xiaohongshu"
+    safe = sanitize_xhs_text if is_xhs else (lambda s: str(s or ""))
+
     img = Image.new("RGB", (W, H), pal["bg_top"])
     _draw_gradient_bg(img, pal["bg_top"], pal["bg_bot"])
     draw = ImageDraw.Draw(img)
@@ -328,26 +337,29 @@ def _render_xhs_cover(article: Dict[str, Any], slides: List[Dict[str, Any]], out
     draw.rounded_rectangle([104, 130, W - 104, 214], radius=24, fill=pal["primary"])
     f_top = _load_font(33, bold=True)
     date_str = article.get("article_date") or "TODAY"
-    _draw_text(draw, (140, 152), f"今日热瓜 & 冲浪速报  ·  {date_str}", f_top, (255, 255, 255))
+    top_label = f"今日热瓜 & 冲浪速报  ·  {date_str}" if is_xhs else f"AI 科技 & 热点速报  ·  {date_str}"
+    _draw_text(draw, (140, 152), top_label, f_top, (255, 255, 255))
 
     # Highlight yellow badge
     f_badge = _load_font(30, bold=True)
-    _draw_pill(draw, 104, 252, "小红书热梗吃瓜特辑", f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=26, pad_y=12)
+    badge_label = "小红书热梗吃瓜特辑" if is_xhs else "公众号小绿书 · 贴图精华"
+    _draw_pill(draw, 104, 252, badge_label, f_badge, (255, 249, 230), (166, 115, 0), border_color=(255, 201, 63), pad_x=26, pad_y=12)
 
-    # Giant bold title
-    f_title = _load_font(72, bold=True)
-    title_lines = _wrap_text(draw, article.get("title") or "今日全网热瓜大汇总", f_title, W - 216, max_lines=3)
+    # Giant bold title (sanitized for Xiaohongshu compliance)
+    f_title = _load_font(70 if not is_xhs else 72, bold=True)
+    raw_cover_title = safe(article.get("title") or ("今日全网热瓜大汇总" if is_xhs else "今日 AI 科技与热点速览"))
+    title_lines = _wrap_text(draw, raw_cover_title, f_title, W - 216, max_lines=3)
     y = 352
     for line in title_lines:
         _draw_text(draw, (104, y), line, f_title, pal["text"])
-        y += 98
+        y += 96
 
     # Accent underline bar
     draw.rounded_rectangle([104, y + 10, 270, y + 24], radius=7, fill=pal["accent"])
     y += 56
 
     # Middle "本期看点速览" Preview Box (fills middle cleanly and boosts swipe-through!)
-    preview_heads = [s.get("headline") for s in slides[:3] if s.get("headline")]
+    preview_heads = [safe(s.get("headline")) for s in slides[:3] if s.get("headline")]
     if preview_heads:
         box_h = 74 + len(preview_heads) * 76 + 18
         draw.rounded_rectangle([104, y, W - 104, y + box_h], radius=26, fill=pal["sub_bg"], outline=pal["sub_border"], width=2)
@@ -365,7 +377,7 @@ def _render_xhs_cover(article: Dict[str, Any], slides: List[Dict[str, Any]], out
         y += box_h + 38
 
     # News keyword tags (uniform pill height!)
-    keywords = article.get("tags") or [s.get("headline", "")[:8] for s in slides if s.get("headline")]
+    keywords = [safe(k) for k in (article.get("tags") or [s.get("headline", "")[:8] for s in slides if s.get("headline")])]
     if keywords:
         y_m = max(y, H - 410)
         _draw_text(draw, (104, y_m), "本期看点关键词：", _load_font(28, bold=True), pal["muted"])
@@ -387,15 +399,26 @@ def _render_xhs_cover(article: Dict[str, Any], slides: List[Dict[str, Any]], out
 
     # Bottom swipe cue
     draw.rounded_rectangle([104, H - 208, W - 104, H - 128], radius=24, fill=pal["chip_bg"], outline=pal["border"], width=2)
-    _draw_text(draw, (148, H - 186), "向左滑动看今日吃瓜精华卡片  >>>", _load_font(31, bold=True), pal["primary"])
+    cue_txt = "向左滑动看今日吃瓜精华卡片  >>>" if is_xhs else "左滑翻看今日科技与热点卡片  >>>"
+    _draw_text(draw, (148, H - 186), cue_txt, _load_font(31, bold=True), pal["primary"])
 
     img.save(out_path, format="PNG", optimize=True)
 
 
-def _render_xhs_slide(slide: Dict[str, Any], idx: int, total: int, out_path: Path, theme_id: str = "ba_sky") -> None:
-    """1080x1440 Xiaohongshu swipeable slide with numbered sub-cards and high-contrast quote box."""
+def _render_xhs_slide(
+    slide: Dict[str, Any],
+    idx: int,
+    total: int,
+    out_path: Path,
+    theme_id: str = "ba_sky",
+    platform: str = "xiaohongshu",
+) -> None:
+    """1080x1440 (3:4) swipeable portrait slide for Xiaohongshu & WeChat Picture Mode."""
     W, H = 1080, 1440
     pal = _get_card_palette(theme_id)
+    is_xhs = platform == "xiaohongshu"
+    safe = sanitize_xhs_text if is_xhs else (lambda s: str(s or ""))
+
     img = Image.new("RGB", (W, H), pal["bg_top"])
     _draw_gradient_bg(img, pal["bg_top"], (250, 252, 255))
     draw = ImageDraw.Draw(img)
@@ -408,13 +431,14 @@ def _render_xhs_slide(slide: Dict[str, Any], idx: int, total: int, out_path: Pat
 
     # Header tag pill + page indicator
     f_tag = _load_font(30, bold=True)
-    tag_text = slide.get("tag") or f"今日热瓜 0{idx}"
+    default_tag = f"今日热瓜 0{idx}" if is_xhs else f"今日看点 0{idx}"
+    tag_text = safe(slide.get("tag") or default_tag)
     _draw_pill(draw, 100, 120, tag_text, f_tag, pal["primary"], (255, 255, 255), pad_x=26, pad_y=12)
     _draw_text(draw, (W - 200, 132), f"{idx + 1} / {total + 1}", _load_font(30, bold=True), pal["muted"])
 
     # Headline
     f_head = _load_font(58, bold=True)
-    head_lines = _wrap_text(draw, slide.get("headline") or "", f_head, W - 220, max_lines=3)
+    head_lines = _wrap_text(draw, safe(slide.get("headline") or ""), f_head, W - 220, max_lines=3)
     y = 228
     for line in head_lines:
         _draw_text(draw, (100, y), line, f_head, pal["text"])
@@ -426,7 +450,7 @@ def _render_xhs_slide(slide: Dict[str, Any], idx: int, total: int, out_path: Pat
     # Numbered structured sub-cards (eliminates empty middle void!)
     f_body = _load_font(37, bold=False)
     f_num = _load_font(26, bold=True)
-    points = [p for p in (slide.get("points") or []) if _clean_text(p)][:4]
+    points = [safe(p) for p in (slide.get("points") or []) if _clean_text(p)][:4]
     max_sub_bottom = H - 430
 
     for p_idx, pt in enumerate(points, 1):
@@ -448,14 +472,15 @@ def _render_xhs_slide(slide: Dict[str, Any], idx: int, total: int, out_path: Pat
         y += card_h + 24
 
     # High-contrast MomoTalk Punchline Callout Box (inset rounded accent bar, crisp berry text)
-    punch = _clean_text(slide.get("punchline") or "")
+    punch = _clean_text(safe(slide.get("punchline") or ""))
     if punch:
         box_top = H - 396
         box_bot = H - 154
         draw.rounded_rectangle([100, box_top, W - 100, box_bot], radius=28, fill=pal["accent_soft"], outline=pal["accent"], width=3)
         # Inset rounded vertical bar (strictly inside rounded corners!)
         draw.rounded_rectangle([126, box_top + 28, 138, box_bot - 28], radius=6, fill=pal["accent_text"])
-        _draw_text(draw, (162, box_top + 28), "热梗神吐槽", _load_font(31, bold=True), pal["accent_text"])
+        punch_label = "热梗神吐槽" if is_xhs else "热梗锐评"
+        _draw_text(draw, (162, box_top + 28), punch_label, _load_font(31, bold=True), pal["accent_text"])
         f_punch = _load_font(38, bold=True)
         p_lines = _wrap_text(draw, punch, f_punch, W - 304, max_lines=3)
         py = box_top + 84
@@ -623,7 +648,7 @@ def generate_ai_illustration(prompt: str, article_id: int, platform: str = "xiao
     cfg = get_runtime_image_config()
     if not cfg["api_key"] or not prompt.strip():
         return None
-    size = "768x1024" if platform == "xiaohongshu" else "1024x576"
+    size = "768x1024" if platform in ("xiaohongshu", "wechat_pic") else "1024x576"
     endpoint = f"{cfg['base_url']}/images/generations"
     headers = {"Authorization": f"Bearer {cfg['api_key']}", "Content-Type": "application/json"}
     payload = {
@@ -664,13 +689,13 @@ def render_article_images(article: Dict[str, Any], include_ai_image: bool = True
     slides = article.get("slides") or _fallback_slides_from_content(article)
     urls: List[str] = []
 
-    if platform == "xiaohongshu":
+    if platform in ("xiaohongshu", "wechat_pic"):
         cover_name = f"art_{art_id}_0_cover.png"
-        _render_xhs_cover(article, slides, MEDIA_DIR / cover_name, theme_id=theme)
+        _render_xhs_cover(article, slides, MEDIA_DIR / cover_name, theme_id=theme, platform=platform)
         urls.append(f"/api/media/{cover_name}")
         for idx, sl in enumerate(slides[:4], 1):
             sname = f"art_{art_id}_{idx}_slide.png"
-            _render_xhs_slide(sl, idx, len(slides[:4]), MEDIA_DIR / sname, theme_id=theme)
+            _render_xhs_slide(sl, idx, len(slides[:4]), MEDIA_DIR / sname, theme_id=theme, platform=platform)
             urls.append(f"/api/media/{sname}")
     else:
         cover_name = f"art_{art_id}_0_cover.png"
