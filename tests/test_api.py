@@ -778,6 +778,25 @@ def test_pro_features_body_enrich_watermark_themes_comments_quality(client: Test
     clamped = clamp_wechat_pic_content(huge_body)
     assert len(clamped) <= 1050
     assert "AI 辅助生成" in clamped
+
+    # Regression test: heading + body are atomic blocks — NEVER leave an orphan heading like '🔥 热点六：……'
+    six_topics_body = (
+        "今天科技圈和全网热点真的太炸裂了，一条比一条离谱！\n\n"
+        + "\n\n".join(
+            f"🔥 热点{cn}：第{i}个重磅大瓜标题测试\n"
+            + (f"这是第{i}条热点的完整详细正文描述，交代了事情的前因后果、网友神评以及一句极具活人感的爆笑热梗吐槽，绝对信息量满满。" * 3)
+            for i, cn in enumerate(["一", "二", "三", "四", "五", "六"], 1)
+        )
+        + "\n\n你们觉得今天这几个大瓜哪个最离谱？评论区扣个数字聊聊！"
+    )
+    clamped_blocks = clamp_wechat_pic_content(six_topics_body)
+    assert len(clamped_blocks) <= 1050
+    assert "AI 辅助生成" in clamped_blocks
+    assert "🔥 热点六" not in clamped_blocks  # overflowing topic 6 dropped cleanly as a whole (no orphan heading!)
+    assert "🔥 热点一" in clamped_blocks
+    # Also ensure no standalone heading sits right before the disclaimer
+    body_before_disc = clamped_blocks.split("声明：")[0].strip()
+    assert not body_before_disc.splitlines()[-1].startswith("🔥 热点")
     # Quality checker catches oversized manual edits on wechat_pic
     over_q = evaluate_article_quality({"platform": "wechat_pic", "title": "测试标题", "content": huge_body + "\n\n声明：本文内容及配图由 AI 辅助生成，仅供资讯参考与冲浪娱乐。"})
     assert over_q["level"] == "yellow"

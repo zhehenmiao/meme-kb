@@ -702,7 +702,7 @@ def _render_landscape_slide(
         if not p_lines:
             continue
         box_h = max(68, len(p_lines) * 42 + 24)
-        if y + box_h > H - 196:
+        if y + box_h > H - 208:
             break
         draw.rounded_rectangle([82, y, W - 82, y + box_h], radius=16, fill=pal["sub_bg"], outline=pal["sub_border"], width=2)
         draw.ellipse([104, y + 18, 138, y + 52], fill=pal["primary"])
@@ -715,11 +715,11 @@ def _render_landscape_slide(
 
     punch = _clean_text(slide.get("punchline") or "")
     if punch:
-        draw.rounded_rectangle([82, H - 168, W - 82, H - 70], radius=20, fill=pal["accent_soft"], outline=pal["accent"], width=2)
-        draw.rounded_rectangle([102, H - 148, 112, H - 90], radius=5, fill=pal["accent_text"])
+        draw.rounded_rectangle([82, H - 188, W - 82, H - 90], radius=20, fill=pal["accent_soft"], outline=pal["accent"], width=2)
+        draw.rounded_rectangle([102, H - 168, 112, H - 110], radius=5, fill=pal["accent_text"])
         f_punch = _load_font(29, bold=True)
         pl = _wrap_text(draw, f"热梗锐评：{punch}", f_punch, W - 240, max_lines=2)
-        py = H - 150 if len(pl) > 1 else H - 138
+        py = H - 170 if len(pl) > 1 else H - 158
         for line in pl:
             _draw_text(draw, (130, py), line, f_punch, pal["accent_text"])
             py += 38
@@ -727,7 +727,10 @@ def _render_landscape_slide(
     if watermark_text:
         f_wm = _load_font(20, bold=False)
         wb = draw.textbbox((0, 0), watermark_text, font=f_wm[0])
-        _draw_text(draw, (W - 82 - (wb[2] - wb[0]), H - 64), watermark_text, f_wm, pal["muted"])
+        wm_h = wb[3] - wb[1]
+        # Vertically centered cleanly between punchline bottom (H-90) and card border (H-38)
+        wm_y = (H - 90) + ((52 - wm_h) // 2) - wb[1]
+        _draw_text(draw, (W - 86 - (wb[2] - wb[0]), wm_y), watermark_text, f_wm, pal["muted"])
 
     img.save(out_path, format="PNG", optimize=True)
 

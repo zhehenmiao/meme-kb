@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 from typing import Dict, List
 from dotenv import load_dotenv
@@ -180,9 +181,48 @@ def ensure_ai_disclaimer(text: str) -> str:
     return f"{body}\n\n{AI_DISCLAIMER_TEXT}"
 
 
+_HEADING_PREFIX_RE = re.compile(
+    r"^(?:[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]+\s*)?"
+    r"(?:(?:热点|看点|快讯|新闻|吃瓜|大瓜|消息|TOP|Top|第)[一二三四五六七八九十\d]+"
+    r"|【[^】]{1,28}】"
+    r"|\[[^\]]{1,28}\]"
+    r"|[（(]?[一二三四五六七八九十\d]{1,2}[）)、\.．]\s*\S)"
+)
+_LEADING_EMOJI_RE = re.compile(r"^[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]")
+
+
+def _is_section_heading_line(line: str) -> bool:
+    """Detect standalone section headings such as '🔥 热点六：……', '【热点】', or short title lines."""
+    s = str(line or "").strip()
+    if not s or len(s) > 46:
+        return False
+    if _HEADING_PREFIX_RE.match(s):
+        return True
+    if s.endswith(("：", ":")):
+        return True
+    if _LEADING_EMOJI_RE.match(s) and len(s) <= 36 and not s.endswith(("。", "？", "?")):
+        return True
+    if len(s) <= 32 and not s.endswith(("。", "！", "？", "!", "?", "…", ".", '"', "”")):
+        return True
+    return False
+
+
+def _strip_trailing_orphan_headings(text: str) -> str:
+    """Remove any dangling standalone heading lines left at the end of trimmed text."""
+    lines = str(text or "").rstrip().splitlines()
+    while lines:
+        last = lines[-1].strip()
+        if not last or _is_section_heading_line(last):
+            lines.pop()
+        else:
+            break
+    return "\n".join(lines).strip()
+
+
 def clamp_wechat_pic_content(text: str, max_total_chars: int = WECHAT_PIC_MAX_CHARS) -> str:
-    """Strictly enforce WeChat Picture Mode (小绿书) total length <= 1050 chars (including AI disclaimer),
-    trimming cleanly at the last sentence/paragraph boundary so text never cuts mid-sentence.
+    """Strictly enforce WeChat Picture Mode (小绿书) total length <= 1050 chars (including AI disclaimer).
+    Binds each section heading with its body paragraph(s) as an atomic block so an overflowing
+    last topic is dropped as a whole — NEVER leaving an orphan heading behind.
     """
     full = ensure_ai_disclaimer(text)
     if len(full) <= max_total_chars:
@@ -197,17 +237,61 @@ def clamp_wechat_pic_content(text: str, max_total_chars: int = WECHAT_PIC_MAX_CH
     if len(body) <= budget:
         return f"{body}\n\n{AI_DISCLAIMER_TEXT}"
 
-    sliced = body[:budget]
-    # Prefer cutting at the last natural sentence or paragraph end within the last 25% of budget
-    best_cut = -1
-    for sep in ("\n", "。", "！", "？", "!", "?"):
-        pos = sliced.rfind(sep)
-        if pos >= int(budget * 0.72) and pos > best_cut:
-            best_cut = pos
-    if best_cut > 0:
-        trimmed = sliced[: best_cut + 1].strip()
+    # Split into paragraphs and bind each heading paragraph with its immediately following body paragraphs
+    raw_paras = [p.strip() for p in re.split(r"\n+", body) if p.strip()]
+    blocks: List[Dict[str, object]] = []
+    idx = 0
+    while idx < len(raw_paras):
+        p = raw_paras[idx]
+        if _is_section_heading_line(p):
+            group = [p]
+            idx += 1
+            while idx < len(raw_paras) and not _is_section_heading_line(raw_paras[idx]):
+                group.append(raw_paras[idx])
+                idx += 1
+            blocks.append({"is_section": True, "text": "\n".join(group)})
+        else:
+            blocks.append({"is_section": False, "text": p})
+            idx += 1
+
+    # Detect if the final block is a short closing outro/question (not a numbered section)
+    closing_text = ""
+    if len(blocks) >= 3 and not blocks[-1]["is_section"] and len(str(blocks[-1]["text"])) <= 120:
+        closing_text = str(blocks.pop()["text"])
+
+    # Keep whole atomic blocks from the start as long as they fit
+    kept: List[str] = []
+    cur_len = 0
+    for blk in blocks:
+        btxt = str(blk["text"])
+        add_len = len(btxt) + (2 if kept else 0)
+        if cur_len + add_len <= budget:
+            kept.append(btxt)
+            cur_len += add_len
+        else:
+            # Drop the overflowing whole section block rather than leaving an orphan heading
+            break
+
+    # Re-attach closing interaction question if it fits comfortably within budget
+    if closing_text and kept:
+        if cur_len + 2 + len(closing_text) <= budget:
+            kept.append(closing_text)
+
+    if kept and len("\n\n".join(kept)) >= int(budget * 0.45):
+        trimmed = _strip_trailing_orphan_headings("\n\n".join(kept))
     else:
-        trimmed = sliced.rstrip("、，,：:；;—- ") + "…"
+        # Fallback for single long unsegmented block: cut at last sentence boundary, then strip any orphan heading
+        sliced = body[:budget]
+        best_cut = -1
+        for sep in ("。", "！", "？", "!", "?", "\n"):
+            pos = sliced.rfind(sep)
+            if pos >= int(budget * 0.68) and pos > best_cut:
+                best_cut = pos
+        if best_cut > 0:
+            trimmed = _strip_trailing_orphan_headings(sliced[: best_cut + 1].strip())
+        else:
+            trimmed = _strip_trailing_orphan_headings(sliced.rstrip("、，,：:；;—- ") + "…")
+
     return f"{trimmed}\n\n{AI_DISCLAIMER_TEXT}"
 
 # Xiaohongshu cover/title compliance replacements (longest phrases first to avoid partial match issues)
