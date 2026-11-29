@@ -283,6 +283,7 @@ class MemeCreateReq(BaseModel):
     source_platform: str = "manual"
     usage_type: Optional[str] = None
     novel_usable: Optional[bool] = None
+    usage_locked: Optional[bool] = None
     heat_score: int = Field(default=85, ge=0, le=100)
     is_pinned: bool = False
 
@@ -297,6 +298,7 @@ class MemeUpdateReq(BaseModel):
     source_platform: Optional[str] = None
     usage_type: Optional[str] = None
     novel_usable: Optional[bool] = None
+    usage_locked: Optional[bool] = None
     heat_score: Optional[int] = Field(default=None, ge=0, le=100)
     is_pinned: Optional[bool] = None
     is_blocked: Optional[bool] = None
@@ -1136,22 +1138,30 @@ def reclassify_memes_endpoint(
     background_tasks: BackgroundTasks,
     mode: str = Query(default="rule", description="rule（毫秒级规则重标）或 ai（DeepSeek 批量复核）"),
     only_trending: bool = Query(default=False, description="是否仅扫描热榜来源"),
+    include_locked: bool = Query(default=False, description="是否强制覆盖人工锁定的条目（默认跳过保护）"),
     limit: int = Query(default=150, ge=10, le=500, description="AI 复核最大条数"),
 ):
     if mode != "ai":
-        res = reclassify_memes_by_rules(only_trending=only_trending)
+        res = reclassify_memes_by_rules(only_trending=only_trending, include_locked=include_locked)
+        lock_note = f"，跳过人工锁定 {res['skipped_locked']} 条" if res.get("skipped_locked") else ""
         summary = (
-            f"存量热梗规则重标完成：扫描 {res['scanned']} 条，更新 {res['updated']} 条"
+            f"存量热梗规则重标完成：扫描 {res['scanned']} 条，更新 {res['updated']} 条{lock_note}"
             f"（网文表达 {res['expression']} / 新闻事件 {res['news_event']} / 视频图梗 {res['niche_media']}）"
         )
         add_task_log("reclassify_memes", "success", summary)
         return {"ok": True, "mode": "rule", "summary": summary, **res}
 
     def _run_ai_reclassify() -> Dict[str, Any]:
-        rule_res = reclassify_memes_by_rules(only_trending=only_trending)
+        rule_res = reclassify_memes_by_rules(only_trending=only_trending, include_locked=include_locked)
         src_filter = "trending" if only_trending else ""
-        # Focus AI audit on items currently marked novel_usable=True so DeepSeek purges subtle reports/life-tips
-        pool = query_memes(source_type=src_filter, novel_usable=True, limit=limit, offset=0)["items"]
+        # Focus AI audit on UNLOCKED items currently marked novel_usable=True so manual picks are never overwritten
+        pool = query_memes(
+            source_type=src_filter,
+            novel_usable=True,
+            exclude_locked=not include_locked,
+            limit=limit,
+            offset=0,
+        )["items"]
         ai_updated = 0
         demoted = 0
         batch_size = 25
@@ -1163,8 +1173,9 @@ def reclassify_memes_endpoint(
                     ai_updated += 1
                     if patch.get("novel_usable") is False:
                         demoted += 1
+        lock_note = f"，保护跳过人工锁定 {rule_res['skipped_locked']} 条" if rule_res.get("skipped_locked") else ""
         summary = (
-            f"AI 严审完成：规则清洗 {rule_res['updated']} 条，DeepSeek 复核 {len(pool)} 条并剔出网文池 {demoted} 条"
+            f"AI 严审完成：规则清洗 {rule_res['updated']} 条，DeepSeek 复核 {len(pool)} 条并剔出网文池 {demoted} 条{lock_note}"
         )
         add_task_log("reclassify_memes_ai", "success", summary)
         return {
@@ -1180,7 +1191,7 @@ def reclassify_memes_endpoint(
     return _enqueue_job(
         background_tasks,
         kind="reclassify_ai",
-        start_summary=f"已启动 DeepSeek 严审网文热梗池（最多 {limit} 条），完成后自动刷新...",
+        start_summary=f"已启动 DeepSeek 严审网文热梗池（最多 {limit} 条，自动保护人工锁定项），完成后自动刷新...",
         fn=_run_ai_reclassify,
     )
 
@@ -1195,13 +1206,20 @@ def retrieve_meme(meme_id: int):
 
 @app.post("/api/memes", dependencies=[Depends(verify_admin_auth)])
 def create_meme(req: MemeCreateReq):
-    meme, created = upsert_meme(req.model_dump())
+    data = req.model_dump()
+    if data.get("usage_locked") is None and (data.get("usage_type") is not None or data.get("novel_usable") is not None):
+        data["usage_locked"] = True
+    meme, created = upsert_meme(data)
     return {"ok": True, "created": created, "item": meme}
 
 
 @app.patch("/api/memes/{meme_id}", dependencies=[Depends(verify_admin_auth)])
 def patch_meme(meme_id: int, req: MemeUpdateReq):
-    updated = update_meme_by_id(meme_id, req.model_dump(exclude_unset=True))
+    updated = update_meme_by_id(
+        meme_id,
+        req.model_dump(exclude_unset=True),
+        lock_on_usage_change=True,
+    )
     if not updated:
         raise HTTPException(status_code=404, detail="未找到该热梗")
     return {"ok": True, "item": updated}

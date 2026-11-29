@@ -903,8 +903,36 @@ def test_usage_taxonomy_novel_usable_filter_and_reclassify(client: TestClient):
     ).json()["item"]
     assert toggled_on["novel_usable"] is True
     assert toggled_on["usage_type"] == "expression"
+    assert toggled_on["usage_locked"] is True
 
-    # 5. Reclassify endpoint re-labels legacy/drifted entries back by rule
+    # 5. Reclassify MUST protect manually locked entries; scraper re-upsert also preserves locked choice!
+    recls_locked = client.post("/api/memes/reclassify?mode=rule", headers=headers)
+    assert recls_locked.status_code == 200
+    assert recls_locked.json()["skipped_locked"] >= 1
+    still_locked = client.get(f"/api/memes/{m_niche['id']}", headers=headers).json()
+    assert still_locked["usage_type"] == "expression"
+    assert still_locked["novel_usable"] is True
+
+    from app.db import upsert_meme as _upsert_meme
+    re_scraped, _ = _upsert_meme(
+        {
+            "term": m_niche["term"],
+            "meaning": "需要配合视频画面与BGM剪辑才能看懂",
+            "source_type": "trending",
+            "usage_type": "niche_media",
+            "novel_usable": False,
+        }
+    )
+    assert re_scraped["usage_type"] == "expression"
+    assert re_scraped["novel_usable"] is True
+    assert re_scraped["usage_locked"] is True
+
+    # Unlocking hands it back to automatic rule classification
+    unlocked = client.patch(
+        f"/api/memes/{m_niche['id']}", headers=headers, json={"usage_locked": False}
+    ).json()["item"]
+    assert unlocked["usage_locked"] is False
+
     recls = client.post("/api/memes/reclassify?mode=rule", headers=headers)
     assert recls.status_code == 200
     body = recls.json()

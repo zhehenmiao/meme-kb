@@ -60,6 +60,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 source_platform TEXT NOT NULL DEFAULT 'manual',
                 usage_type TEXT NOT NULL DEFAULT 'expression',
                 novel_usable INTEGER NOT NULL DEFAULT 1,
+                usage_locked INTEGER NOT NULL DEFAULT 0,
                 heat_score INTEGER NOT NULL DEFAULT 80,
                 is_pinned INTEGER NOT NULL DEFAULT 0,
                 is_blocked INTEGER NOT NULL DEFAULT 0,
@@ -196,6 +197,8 @@ def init_db(db_path: Optional[str] = None) -> None:
         if "novel_usable" not in meme_cols:
             conn.execute("ALTER TABLE memes ADD COLUMN novel_usable INTEGER NOT NULL DEFAULT 1")
             migrated_usage = True
+        if "usage_locked" not in meme_cols:
+            conn.execute("ALTER TABLE memes ADD COLUMN usage_locked INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_novel_usable ON memes(novel_usable, usage_type)")
         strict_v2 = conn.execute(
             "SELECT value FROM app_settings WHERE key = 'strict_usage_reclassify_v2'"
@@ -220,17 +223,29 @@ def init_db(db_path: Optional[str] = None) -> None:
 
 
 def _reclassify_memes_by_rules_in_conn(
-    conn: sqlite3.Connection, only_trending: bool = False
+    conn: sqlite3.Connection, only_trending: bool = False, include_locked: bool = False
 ) -> Dict[str, int]:
-    sql = "SELECT id, term, meaning, source_type, usage_type, novel_usable FROM memes"
+    sql = "SELECT id, term, meaning, source_type, usage_type, novel_usable, usage_locked FROM memes"
     params: List[Any] = []
     if only_trending:
         sql += " WHERE source_type = ?"
         params.append("trending")
     rows = conn.execute(sql, params).fetchall()
-    counts = {"scanned": len(rows), "updated": 0, "expression": 0, "news_event": 0, "niche_media": 0}
+    counts = {
+        "scanned": len(rows),
+        "updated": 0,
+        "skipped_locked": 0,
+        "expression": 0,
+        "news_event": 0,
+        "niche_media": 0,
+    }
     ts = now_iso()
     for r in rows:
+        if not include_locked and int(r["usage_locked"] or 0) == 1:
+            counts["skipped_locked"] += 1
+            cur_ut = str(r["usage_type"] or "expression")
+            counts[cur_ut] = counts.get(cur_ut, 0) + 1
+            continue
         usage_type, novel_usable = classify_meme_usage(
             str(r["term"] or ""),
             str(r["meaning"] or ""),
@@ -248,11 +263,13 @@ def _reclassify_memes_by_rules_in_conn(
 
 
 def reclassify_memes_by_rules(
-    only_trending: bool = False, db_path: Optional[str] = None
+    only_trending: bool = False, include_locked: bool = False, db_path: Optional[str] = None
 ) -> Dict[str, int]:
     """Re-classify existing memes into expression / news_event / niche_media using deterministic rules."""
     with get_conn(db_path) as conn:
-        return _reclassify_memes_by_rules_in_conn(conn, only_trending=only_trending)
+        return _reclassify_memes_by_rules_in_conn(
+            conn, only_trending=only_trending, include_locked=include_locked
+        )
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
@@ -266,6 +283,7 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     d["is_blocked"] = bool(d["is_blocked"])
     d["usage_type"] = d.get("usage_type") or "expression"
     d["novel_usable"] = bool(d.get("novel_usable", 1))
+    d["usage_locked"] = bool(d.get("usage_locked", 0))
     return d
 
 
@@ -295,11 +313,17 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
     heat_score = int(data.get("heat_score", 80))
     is_pinned = 1 if data.get("is_pinned") else 0
     is_blocked = 1 if data.get("is_blocked") else 0
+    usage_locked_arg = data.get("usage_locked")
+    usage_locked_val = 1 if usage_locked_arg else 0
     ts = now_iso()
 
     with get_conn(db_path) as conn:
         existing = conn.execute("SELECT * FROM memes WHERE term = ?", (term,)).fetchone()
         if existing:
+            keep_locked = bool(existing["usage_locked"]) and (usage_locked_arg is None)
+            eff_usage_type = existing["usage_type"] if keep_locked else usage_type
+            eff_novel_usable = existing["novel_usable"] if keep_locked else novel_usable
+            eff_usage_locked = existing["usage_locked"] if usage_locked_arg is None else usage_locked_val
             conn.execute(
                 """
                 UPDATE memes
@@ -311,6 +335,7 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                     source_platform = ?,
                     usage_type = ?,
                     novel_usable = ?,
+                    usage_locked = ?,
                     heat_score = MAX(heat_score, ?),
                     updated_at = ?
                 WHERE id = ?
@@ -324,8 +349,9 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                     example_dialogue,
                     source_type,
                     source_platform,
-                    usage_type,
-                    novel_usable,
+                    eff_usage_type,
+                    eff_novel_usable,
+                    eff_usage_locked,
                     heat_score,
                     ts,
                     existing["id"],
@@ -338,10 +364,10 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
             """
             INSERT INTO memes (
                 term, scene_tags, genre_tags, meaning, example_dialogue,
-                source_type, source_platform, usage_type, novel_usable,
+                source_type, source_platform, usage_type, novel_usable, usage_locked,
                 heat_score, is_pinned, is_blocked,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 term,
@@ -353,6 +379,7 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                 source_platform,
                 usage_type,
                 novel_usable,
+                usage_locked_val,
                 heat_score,
                 is_pinned,
                 is_blocked,
@@ -364,7 +391,12 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
         return _row_to_dict(row), True
 
 
-def update_meme_by_id(meme_id: int, patch: Dict[str, Any], db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def update_meme_by_id(
+    meme_id: int,
+    patch: Dict[str, Any],
+    db_path: Optional[str] = None,
+    lock_on_usage_change: bool = False,
+) -> Optional[Dict[str, Any]]:
     allowed = {
         "term",
         "scene_tags",
@@ -375,11 +407,13 @@ def update_meme_by_id(meme_id: int, patch: Dict[str, Any], db_path: Optional[str
         "source_platform",
         "usage_type",
         "novel_usable",
+        "usage_locked",
         "heat_score",
         "is_pinned",
         "is_blocked",
     }
     clean_patch = {k: v for k, v in patch.items() if k in allowed and v is not None}
+    usage_changed = ("usage_type" in clean_patch) or ("novel_usable" in clean_patch)
     if "usage_type" in clean_patch:
         ut = str(clean_patch["usage_type"]).strip()
         if ut not in VALID_USAGE_TYPES:
@@ -392,12 +426,15 @@ def update_meme_by_id(meme_id: int, patch: Dict[str, Any], db_path: Optional[str
         if bool(clean_patch["novel_usable"]):
             clean_patch["usage_type"] = "expression"
 
+    if lock_on_usage_change and usage_changed and "usage_locked" not in clean_patch:
+        clean_patch["usage_locked"] = True
+
     sets: List[str] = []
     vals: List[Any] = []
     for k, v in clean_patch.items():
         if k in ("scene_tags", "genre_tags"):
             v = json.dumps(v, ensure_ascii=False)
-        elif k in ("is_pinned", "is_blocked", "novel_usable"):
+        elif k in ("is_pinned", "is_blocked", "novel_usable", "usage_locked"):
             v = 1 if v else 0
         elif k == "term":
             v = str(v).strip()
@@ -436,6 +473,7 @@ def query_memes(
     source_type: str = "",
     usage_type: str = "",
     novel_usable: Optional[bool] = None,
+    exclude_locked: bool = False,
     pinned_only: bool = False,
     blocked_only: bool = False,
     include_blocked: bool = False,
@@ -461,6 +499,8 @@ def query_memes(
     if novel_usable is not None:
         where.append("m.novel_usable = ?")
         params.append(1 if novel_usable else 0)
+    if exclude_locked:
+        where.append("m.usage_locked = 0")
     if scene:
         where.append("m.scene_tags LIKE ?")
         params.append(f'%"{scene}"%')

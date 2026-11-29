@@ -241,6 +241,7 @@
     .badge-novel { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
     .badge-news-event { background: #FFF7ED; color: #C2410C; border: 1px solid #FED7AA; }
     .badge-niche-media { background: #F5F3FF; color: #6D28D9; border: 1px solid #DDD6FE; }
+    .badge-locked { background: #FEFCE8; color: #A16207; border: 1px solid #FDE047; }
 
     .card-tags { display: flex; flex-wrap: wrap; gap: 5px; }
     .mini-tag {
@@ -1925,13 +1926,14 @@
 
     function renderUsageBadge(m) {
       const ut = m.usage_type || 'expression';
+      const lockHtml = m.usage_locked ? ' <span class="badge badge-locked" title="人工已定稿：规则严洗/AI严审与每日重抓均会自动跳过">🔒 人工</span>' : '';
       if (m.novel_usable !== false && ut === 'expression') {
-        return '<span class="badge badge-novel">✍️ 网文可用</span>';
+        return `<span class="badge badge-novel">✍️ 网文可用</span>${lockHtml}`;
       }
       if (ut === 'niche_media') {
-        return '<span class="badge badge-niche-media">🎬 视频/图梗</span>';
+        return `<span class="badge badge-niche-media">🎬 视频/图梗</span>${lockHtml}`;
       }
-      return '<span class="badge badge-news-event">📰 新闻事件</span>';
+      return `<span class="badge badge-news-event">📰 新闻事件</span>${lockHtml}`;
     }
 
     function buildCardHtml(m) {
@@ -1964,7 +1966,8 @@
             <div class="card-meta">来源: ${escapeHtml(m.source_platform)} · ${escapeHtml((m.updated_at || '').slice(0, 10))}</div>
             <div class="card-ops">
               <button id="memePickBtn-${m.id}" class="btn-sm ${picked ? 'btn-selected' : ''}" onclick="togglePickMeme(${m.id}, '${escapeHtml(m.term)}')">${picked ? '✓ 已选写稿' : '＋ 写稿'}</button>
-              <button class="btn-sm" onclick="toggleNovelUsable(${m.id}, ${!isNovel})" title="切换是否供番茄网文工作台调用">${isNovel ? '📰 标仅热榜' : '✍️ 标网文可用'}</button>
+              <button class="btn-sm" onclick="toggleNovelUsable(${m.id}, ${!isNovel})" title="切换并自动锁定，后续清洗不再覆盖">${isNovel ? '📰 标仅热榜' : '✍️ 标网文可用'}</button>
+              ${m.usage_locked ? `<button class="btn-sm" onclick="unlockMemeUsage(${m.id})" title="解除人工锁定，交回自动规则分类">🔓 解锁</button>` : ''}
               <button class="btn-sm" onclick="copyOne(${m.id})">复制</button>
               <button class="btn-sm" onclick="togglePin(${m.id}, ${!m.is_pinned})">${m.is_pinned ? '取消置顶' : '置顶'}</button>
               <button class="btn-sm" onclick="openEditModal(${m.id})">编辑</button>
@@ -2028,7 +2031,15 @@
         else if ((uf === 'news_event' || uf === 'niche_media') && val) removeCardInPlace(id);
         else if (res.item) patchCardInPlace(res.item);
         loadStats();
-        showToast(val ? '已标记为✍️网文可用' : '已标记为📰仅热榜新闻（网文工作台不再拉取）');
+        showToast(val ? '已标记为✍️网文可用（🔒 已自动锁定，清洗不覆盖）' : '已标记为📰仅热榜新闻（🔒 已自动锁定，清洗不覆盖）');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function unlockMemeUsage(id) {
+      try {
+        const res = await api(`/api/memes/${id}`, { method: 'PATCH', body: JSON.stringify({ usage_locked: false }) });
+        if (res.item) patchCardInPlace(res.item);
+        showToast('🔓 已解除人工锁定（下次清洗将按规则自动分类）');
       } catch (e) { showToast(e.message); }
     }
 
