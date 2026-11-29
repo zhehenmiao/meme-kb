@@ -975,6 +975,40 @@ def test_usage_taxonomy_novel_usable_filter_and_reclassify(client: TestClient):
     for term, _ in dry_reports:
         assert term not in usable_after_terms
 
+    # 8. Older memes decay to lower heat_score & rank below newer memes
+    old_m = client.post(
+        "/api/memes",
+        headers=headers,
+        json={
+            "term": "远古测试老梗",
+            "scene_tags": ["吐槽无语"],
+            "genre_tags": ["全题材通用"],
+            "meaning": "起源于2012年的老牌网络梗",
+            "source_type": "classic",
+            "heat_score": 90,
+        },
+    ).json()["item"]
+    new_m = client.post(
+        "/api/memes",
+        headers=headers,
+        json={
+            "term": "最新测试新梗",
+            "scene_tags": ["吐槽无语"],
+            "genre_tags": ["全题材通用"],
+            "meaning": "2026年刚火的新表达",
+            "source_type": "classic",
+            "heat_score": 90,
+        },
+    ).json()["item"]
+    assert old_m["origin_year"] == 2012
+    assert new_m["origin_year"] == 2026
+    assert new_m["heat_score"] > old_m["heat_score"] + 25
+
+    ranked = client.get("/api/memes?q=测试&sort_by=heat&limit=50", headers=headers).json()["items"]
+    terms_order = [x["term"] for x in ranked]
+    assert terms_order.index("最新测试新梗") < terms_order.index("远古测试老梗")
+
+
 
 
 

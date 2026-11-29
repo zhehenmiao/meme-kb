@@ -87,6 +87,7 @@ from app.importer import (
     import_all_github_bases,
     import_bilibili_atlas_from_github,
     import_chime_from_github,
+    import_cnmeme_wiki,
     import_custom_items,
 )
 from app.scheduler import (
@@ -284,6 +285,7 @@ class MemeCreateReq(BaseModel):
     usage_type: Optional[str] = None
     novel_usable: Optional[bool] = None
     usage_locked: Optional[bool] = None
+    origin_year: Optional[int] = Field(default=None, ge=2005, le=2035)
     heat_score: int = Field(default=85, ge=0, le=100)
     is_pinned: bool = False
 
@@ -299,6 +301,7 @@ class MemeUpdateReq(BaseModel):
     usage_type: Optional[str] = None
     novel_usable: Optional[bool] = None
     usage_locked: Optional[bool] = None
+    origin_year: Optional[int] = Field(default=None, ge=2005, le=2035)
     heat_score: Optional[int] = Field(default=None, ge=0, le=100)
     is_pinned: Optional[bool] = None
     is_blocked: Optional[bool] = None
@@ -1115,6 +1118,7 @@ def list_memes(
     pinned_only: bool = Query(default=False),
     blocked_only: bool = Query(default=False),
     include_blocked: bool = Query(default=False),
+    sort_by: str = Query(default="heat", description="heat（按时效衰减热度）或 newest（按年代从新到旧）"),
     limit: int = Query(default=48, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
@@ -1128,6 +1132,7 @@ def list_memes(
         pinned_only=pinned_only,
         blocked_only=blocked_only,
         include_blocked=include_blocked,
+        sort_by=sort_by,
         limit=limit,
         offset=offset,
     )
@@ -1333,6 +1338,20 @@ def trigger_import_bilibili(
         kind="import_bilibili",
         start_summary="正在后台导入 BilibiliMemeAtlas（B站/二次元热梗）...",
         fn=lambda: import_bilibili_atlas_from_github(limit=limit),
+    )
+
+
+@app.post("/api/tasks/import-cnmeme", dependencies=[Depends(verify_admin_auth)])
+def trigger_import_cnmeme(
+    background_tasks: BackgroundTasks,
+    pages: int = Query(default=10, ge=1, le=40),
+    limit: int = Query(default=0, ge=0, le=2000),
+):
+    return _enqueue_job(
+        background_tasks,
+        kind="import_cnmeme",
+        start_summary=f"正在后台同步 cnmeme.wiki 梗维基最新 {pages * 30} 条词库（自动按年代折算热度）...",
+        fn=lambda: import_cnmeme_wiki(pages=pages, limit=limit),
     )
 
 

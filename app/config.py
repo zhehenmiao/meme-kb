@@ -1,7 +1,8 @@
 import os
 import re
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -151,6 +152,82 @@ def classify_meme_usage(term: str, meaning: str = "", source_type: str = "classi
             return "news_event", False
 
     return "expression", True
+
+
+_ERA_YEAR_MAP = {
+    "2009-2015": 2012,
+    "2016-2020": 2018,
+    "2021-2026": 2024,
+}
+
+
+def infer_meme_origin_year(
+    term: str,
+    meaning: str = "",
+    source_platform: str = "",
+    era_hint: str = "",
+    created_at: str = "",
+    current_year: Optional[int] = None,
+) -> int:
+    """Infer approximate origin year (e.g. 2012..2026) so older memes naturally decay in heat."""
+    cur_y = int(current_year or datetime.now().year)
+    cur_y = max(2024, min(2035, cur_y))
+
+    # 1. Explicit year mentioned in meaning / origin text (prefer earliest plausible origin year)
+    text_years = [int(y) for y in re.findall(r"(200[5-9]|201\d|202[0-9])", f"{meaning} {term}") if int(y) <= cur_y]
+    if text_years:
+        return min(text_years)
+
+    # 2. Explicit era hint (e.g. BilibiliMemeAtlas shards or date field)
+    hint = str(era_hint or "").strip()
+    if hint in _ERA_YEAR_MAP:
+        return _ERA_YEAR_MAP[hint]
+    hint_years = [int(y) for y in re.findall(r"(200[5-9]|201\d|202[0-9])", hint) if int(y) <= cur_y]
+    if hint_years:
+        return min(hint_years)
+
+    # 3. Source-platform defaults
+    sp = str(source_platform or "").lower()
+    if "ali-words" in sp:
+        return 2021
+    if "chime" in sp:
+        return 2023
+    if "bilibilimemeatlas" in sp:
+        return 2022
+    if sp == "seed":
+        return min(2025, cur_y)
+
+    # 4. Fallback to created_at / updated_at year or current year
+    ts_m = re.match(r"^(20\d{2})-", str(created_at or "").strip())
+    if ts_m:
+        y = int(ts_m.group(1))
+        if 2005 <= y <= cur_y:
+            return y
+    return cur_y
+
+
+def compute_time_decayed_heat(
+    base_heat: int,
+    origin_year: int,
+    current_year: Optional[int] = None,
+) -> int:
+    """Apply progressive time decay: older memes receive strictly lower heat scores."""
+    cur_y = int(current_year or datetime.now().year)
+    y = int(origin_year or cur_y)
+    age = max(0, cur_y - y)
+    if age <= 1:
+        penalty = 0
+    elif age <= 3:
+        penalty = 8
+    elif age <= 5:
+        penalty = 16
+    elif age <= 8:
+        penalty = 26
+    elif age <= 12:
+        penalty = 36
+    else:
+        penalty = 46
+    return max(25, min(100, int(base_heat) - penalty))
 
 NEWS_CATEGORIES = [
     "科技AI",

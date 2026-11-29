@@ -571,6 +571,10 @@
             <option value="news_event">📰 新闻/热搜事件</option>
             <option value="niche_media">🎬 视频/图梗</option>
           </select>
+          <select id="sortSelect" onchange="loadMemes()">
+            <option value="heat">🔥 按时效热度</option>
+            <option value="newest">🕒 按年代从新到旧</option>
+          </select>
           <button class="btn-primary" onclick="openEditModal()">＋ 新增热梗</button>
           <button id="reclassifyBtn" onclick="reclassifyMemes('rule')" title="毫秒级规则严审：把新闻/考试/消费/生活提醒移出网文可用池">🧹 规则严洗</button>
           <button id="reclassifyAiBtn" onclick="reclassifyMemes('ai')" title="调用 DeepSeek 逐条严审热榜中的网文可用词条，踢出无趣报告">🧠 AI 严审热榜</button>
@@ -1014,6 +1018,7 @@
         <button onclick="loadLogs()">🔄 刷新日志</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+        <button class="btn-primary" id="cnmemeBtn" onclick="importSource('cnmeme', 'cnmemeBtn', '🌐 梗维基最新词库 (cnmeme.wiki)')">🌐 梗维基最新词库 (cnmeme.wiki)</button>
         <button class="btn-primary" id="biliBtn" onclick="importSource('bilibili', 'biliBtn', '📺 B站热梗全量 (BilibiliMemeAtlas)')">📺 B站热梗全量 (BilibiliMemeAtlas)</button>
         <button class="btn-primary" id="chimeBtn" onclick="importSource('chime', 'chimeBtn', '📥 全网热梗全量 (CHIME)')">📥 全网热梗全量 (CHIME)</button>
         <button class="btn-primary" id="aliBtn" onclick="importSource('ali-words', 'aliBtn', '💼 大厂黑话全量 (ali-words)')">💼 大厂黑话全量 (ali-words)</button>
@@ -1216,6 +1221,7 @@
       document.getElementById('genreSelect').value = '';
       document.getElementById('sourceSelect').value = '';
       document.getElementById('usageSelect').value = '';
+      if (document.getElementById('sortSelect')) document.getElementById('sortSelect').value = 'heat';
       state.activeScene = '';
       renderSceneTagBar();
       loadMemes();
@@ -1888,9 +1894,10 @@
       const genre = document.getElementById('genreSelect').value;
       const src = document.getElementById('sourceSelect').value;
       const usage = document.getElementById('usageSelect') ? document.getElementById('usageSelect').value : '';
+      const sortBy = document.getElementById('sortSelect') ? document.getElementById('sortSelect').value : 'heat';
       const offset = append ? state.memes.length : 0;
 
-      const params = new URLSearchParams({ limit: String(state.pageSize), offset: String(offset) });
+      const params = new URLSearchParams({ limit: String(state.pageSize), offset: String(offset), sort_by: sortBy });
       if (q) params.set('q', q);
       if (genre) params.set('genre', genre);
       if (state.activeScene) params.set('scene', state.activeScene);
@@ -1949,6 +1956,7 @@
               <span class="badge ${m.source_type === 'trending' ? 'badge-trending' : 'badge-classic'}">
                 ${m.source_type === 'trending' ? '🔥 热榜' : '⭐ 经典'}
               </span>
+              ${m.origin_year ? `<span class="badge badge-classic" title="推定年代（越久远热度自动衰减越低）">📅 ${m.origin_year}</span>` : ''}
               <span class="badge badge-heat">热度 ${m.heat_score}</span>
             </div>
           </div>

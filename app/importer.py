@@ -104,7 +104,12 @@ def import_custom_items(
             "example_dialogue": example[:300],
             "source_type": raw.get("source_type") or "classic",
             "source_platform": raw.get("source_platform") or source_platform,
-            "heat_score": int(raw.get("heat_score", 75)),
+            "usage_type": raw.get("usage_type"),
+            "novel_usable": raw.get("novel_usable"),
+            "era": raw.get("era") or (origin_raw.get("date") if isinstance(origin_raw, dict) else ""),
+            "origin_year": int(raw.get("origin_year") or 0),
+            "created_at": str(raw.get("updated_at") or raw.get("created_at") or ""),
+            "heat_score": int(raw.get("heat_score", 88)),
             "is_pinned": bool(raw.get("is_pinned", False)),
         }
         _, is_new = upsert_meme(payload, db_path=db_path)
@@ -180,7 +185,9 @@ def import_bilibili_atlas_from_github(
                                 entry_copy = dict(entry)
                                 entry_copy["scene_tags"] = BILI_CAT_TO_SCENE.get(cat, ["吐槽无语"])
                                 entry_copy["genre_tags"] = ["全题材通用", "校园二次元"]
-                                entry_copy["heat_score"] = 84 if era == "2021-2026" else (78 if era == "2016-2020" else 74)
+                                entry_copy["era"] = era
+                                # Uniform base heat (88) so time-decay cleanly ranks 2021-2026 > 2016-2020 > 2009-2015
+                                entry_copy["heat_score"] = 88
                                 collected.append(entry_copy)
                             used_urls.append(url)
                             loaded = True
@@ -246,7 +253,8 @@ def import_ali_words_from_github(limit: int = 0, db_path: Optional[str] = None) 
                 "example_dialogue": f"别光画饼了，先把这事儿的「{w}」路径给我对齐一下，今晚必须看到结果！",
                 "source_type": "classic",
                 "source_platform": "github:justjavac/ali-words",
-                "heat_score": 74,
+                "origin_year": 2021,
+                "heat_score": 86,
             }
         )
 
@@ -262,21 +270,111 @@ def import_ali_words_from_github(limit: int = 0, db_path: Optional[str] = None) 
     return {"ok": True, "summary": summary, "created": created, "updated": updated}
 
 
+CNMEME_PUBLIC_API = "https://cnmeme.wiki/api/v1/public/memes"
+_CNMEME_TEXT_TAGS = {"文字梗", "谐音梗", "口头禅", "网络用语", "弹幕文化", "成语新解", "流行语", "俗语"}
+_CNMEME_MEDIA_ONLY_TAGS = {"短视频梗", "鬼畜", "表情包", "舞蹈梗", "BGM梗", "音乐梗", "视频梗"}
+_CNMEME_TAG_TO_SCENE = {
+    "谐音梗": "谐音玩梗",
+    "弹幕文化": "弹幕刷屏",
+    "嘲讽": "阴阳怪气",
+    "反讽": "阴阳怪气",
+    "职场": "社畜发疯",
+    "打工人": "社畜发疯",
+    "摆烂": "摆烂自嘲",
+    "自嘲": "摆烂自嘲",
+    "恐怖": "细思极恐",
+    "怪谈": "细思极恐",
+    "恋爱": "恋爱吃瓜",
+    "吃瓜": "恋爱吃瓜",
+    "热血": "中二热血",
+    "反转": "震惊反转",
+}
+
+
+def import_cnmeme_wiki(pages: int = 10, limit: int = 0, db_path: Optional[str] = None) -> Dict[str, Any]:
+    """Fetch latest community-curated memes from cnmeme.wiki (public API powering thawline/dsh-memewiki)."""
+    max_pages = max(1, min(40, int(pages or 10)))
+    collected: List[Dict[str, Any]] = []
+    errors: List[str] = []
+
+    with httpx.Client(timeout=20.0, follow_redirects=True, headers={"User-Agent": "MemeKB/1.0"}) as client:
+        for page in range(1, max_pages + 1):
+            try:
+                r = client.get(CNMEME_PUBLIC_API, params={"page": page, "limit": 30})
+                if r.status_code != 200:
+                    errors.append(f"page {page}: HTTP {r.status_code}")
+                    break
+                data = r.json()
+                items = data.get("items") or []
+                if not items:
+                    break
+                for it in items:
+                    title = str(it.get("title") or "").strip()
+                    if not title or len(title) > 14:
+                        continue
+                    summary_txt = re.sub(r"\s+", " ", str(it.get("summary") or "")).strip()
+                    tags = [str(t).strip() for t in (it.get("tags") or []) if str(t).strip()]
+                    tags_set = set(tags)
+                    scenes: List[str] = []
+                    for tg in tags:
+                        mapped = _CNMEME_TAG_TO_SCENE.get(tg)
+                        if mapped and mapped not in scenes:
+                            scenes.append(mapped)
+                    if not scenes:
+                        scenes = ["吐槽无语"]
+                    # Pure video/BGM/meme-image entries without text-meme tags are flagged niche_media
+                    is_media_only = bool(tags_set & _CNMEME_MEDIA_ONLY_TAGS) and not bool(tags_set & _CNMEME_TEXT_TAGS)
+                    collected.append(
+                        {
+                            "term": title,
+                            "meaning": summary_txt[:300],
+                            "scene_tags": scenes[:3],
+                            "genre_tags": ["全题材通用"],
+                            "source_type": "classic",
+                            "source_platform": "cnmeme.wiki",
+                            "usage_type": "niche_media" if is_media_only else None,
+                            "novel_usable": False if is_media_only else None,
+                            "updated_at": str(it.get("updated_at") or ""),
+                            "heat_score": 90,
+                        }
+                    )
+            except Exception as e:
+                errors.append(f"page {page}: {e}")
+                break
+
+    if not collected:
+        summary = f"拉取 cnmeme.wiki 梗维基失败：{'; '.join(errors[:2]) or '无数据'}"
+        add_task_log("import_cnmeme", "failed", summary, details="\n".join(errors), db_path=db_path)
+        return {"ok": False, "summary": summary, "created": 0, "updated": 0}
+
+    target_records = collected[:limit] if limit > 0 else collected
+    created, updated = import_custom_items(
+        target_records,
+        source_platform="cnmeme.wiki",
+        skip_offensive=True,
+        db_path=db_path,
+    )
+    summary = f"成功同步 cnmeme.wiki 梗维基最新词库：新增 {created} 条，更新 {updated} 条（已按年代自动折算热度）"
+    add_task_log("import_cnmeme", "success", summary, details=f"拉取 {len(target_records)} 条", db_path=db_path)
+    return {"ok": True, "summary": summary, "created": created, "updated": updated}
+
+
 def import_all_github_bases(db_path: Optional[str] = None) -> Dict[str, Any]:
-    """Full import from all three classic GitHub repositories in one shot."""
+    """Full import from classic GitHub repositories + latest cnmeme.wiki in one shot."""
     r1 = import_bilibili_atlas_from_github(limit=0, db_path=db_path)
     r2 = import_chime_from_github(limit=0, db_path=db_path)
     r3 = import_ali_words_from_github(limit=0, db_path=db_path)
-    total_created = r1.get("created", 0) + r2.get("created", 0) + r3.get("created", 0)
-    total_updated = r1.get("updated", 0) + r2.get("updated", 0) + r3.get("updated", 0)
-    any_ok = any(r.get("ok") for r in (r1, r2, r3))
+    r4 = import_cnmeme_wiki(pages=10, limit=0, db_path=db_path)
+    total_created = sum(r.get("created", 0) for r in (r1, r2, r3, r4))
+    total_updated = sum(r.get("updated", 0) for r in (r1, r2, r3, r4))
+    any_ok = any(r.get("ok") for r in (r1, r2, r3, r4))
     summary = f"一键全量导入完成：共新增 {total_created} 条，更新 {total_updated} 条"
-    details = "\n".join([r1.get("summary", ""), r2.get("summary", ""), r3.get("summary", "")])
+    details = "\n".join([r.get("summary", "") for r in (r1, r2, r3, r4)])
     add_task_log("import_all", "success" if any_ok else "failed", summary, details=details, db_path=db_path)
     return {
         "ok": any_ok,
         "summary": summary,
         "created": total_created,
         "updated": total_updated,
-        "parts": {"bilibili": r1, "chime": r2, "ali_words": r3},
+        "parts": {"bilibili": r1, "chime": r2, "ali_words": r3, "cnmeme": r4},
     }

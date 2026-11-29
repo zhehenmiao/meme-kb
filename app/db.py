@@ -11,7 +11,9 @@ from app.config import (
     VALID_USAGE_TYPES,
     clamp_wechat_pic_content,
     classify_meme_usage,
+    compute_time_decayed_heat,
     ensure_ai_disclaimer,
+    infer_meme_origin_year,
     settings,
 )
 from app.dedup import (
@@ -61,6 +63,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 usage_type TEXT NOT NULL DEFAULT 'expression',
                 novel_usable INTEGER NOT NULL DEFAULT 1,
                 usage_locked INTEGER NOT NULL DEFAULT 0,
+                origin_year INTEGER NOT NULL DEFAULT 0,
                 heat_score INTEGER NOT NULL DEFAULT 80,
                 is_pinned INTEGER NOT NULL DEFAULT 0,
                 is_blocked INTEGER NOT NULL DEFAULT 0,
@@ -199,7 +202,10 @@ def init_db(db_path: Optional[str] = None) -> None:
             migrated_usage = True
         if "usage_locked" not in meme_cols:
             conn.execute("ALTER TABLE memes ADD COLUMN usage_locked INTEGER NOT NULL DEFAULT 0")
+        if "origin_year" not in meme_cols:
+            conn.execute("ALTER TABLE memes ADD COLUMN origin_year INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_novel_usable ON memes(novel_usable, usage_type)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_origin_year ON memes(origin_year DESC, heat_score DESC)")
         strict_v2 = conn.execute(
             "SELECT value FROM app_settings WHERE key = 'strict_usage_reclassify_v2'"
         ).fetchone()
@@ -207,6 +213,16 @@ def init_db(db_path: Optional[str] = None) -> None:
             _reclassify_memes_by_rules_in_conn(conn)
             conn.execute(
                 "INSERT INTO app_settings (key, value, updated_at) VALUES ('strict_usage_reclassify_v2', '1', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value='1', updated_at=excluded.updated_at",
+                (now_iso(),),
+            )
+        decay_v1 = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'origin_year_heat_decay_v1'"
+        ).fetchone()
+        if not decay_v1:
+            _refresh_origin_year_and_heat_in_conn(conn)
+            conn.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES ('origin_year_heat_decay_v1', '1', ?) "
                 "ON CONFLICT(key) DO UPDATE SET value='1', updated_at=excluded.updated_at",
                 (now_iso(),),
             )
@@ -262,14 +278,49 @@ def _reclassify_memes_by_rules_in_conn(
     return counts
 
 
+def _refresh_origin_year_and_heat_in_conn(conn: sqlite3.Connection) -> int:
+    """Backfill origin_year and apply progressive time decay to heat_score (older memes -> lower heat)."""
+    cur_y = shanghai_now().year
+    rows = conn.execute(
+        "SELECT id, term, meaning, source_platform, created_at, origin_year, heat_score, is_pinned FROM memes"
+    ).fetchall()
+    updated = 0
+    for r in rows:
+        cur_origin = int(r["origin_year"] or 0)
+        inferred_y = cur_origin if 2005 <= cur_origin <= cur_y else infer_meme_origin_year(
+            str(r["term"] or ""),
+            str(r["meaning"] or ""),
+            str(r["source_platform"] or ""),
+            created_at=str(r["created_at"] or ""),
+            current_year=cur_y,
+        )
+        base_heat = int(r["heat_score"] or 80)
+        if r["is_pinned"]:
+            new_heat = base_heat
+        else:
+            sp = str(r["source_platform"] or "").lower()
+            if cur_origin == 0 and any(k in sp for k in ("github:", "seed", "cnmeme.wiki")):
+                base_heat = max(base_heat, 88)
+            new_heat = compute_time_decayed_heat(base_heat, inferred_y, current_year=cur_y)
+        if cur_origin != inferred_y or int(r["heat_score"] or 0) != new_heat:
+            conn.execute(
+                "UPDATE memes SET origin_year = ?, heat_score = ? WHERE id = ?",
+                (inferred_y, new_heat, r["id"]),
+            )
+            updated += 1
+    return updated
+
+
 def reclassify_memes_by_rules(
     only_trending: bool = False, include_locked: bool = False, db_path: Optional[str] = None
 ) -> Dict[str, int]:
     """Re-classify existing memes into expression / news_event / niche_media using deterministic rules."""
     with get_conn(db_path) as conn:
-        return _reclassify_memes_by_rules_in_conn(
+        res = _reclassify_memes_by_rules_in_conn(
             conn, only_trending=only_trending, include_locked=include_locked
         )
+        res["heat_decayed"] = _refresh_origin_year_and_heat_in_conn(conn)
+        return res
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
@@ -284,6 +335,7 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     d["usage_type"] = d.get("usage_type") or "expression"
     d["novel_usable"] = bool(d.get("novel_usable", 1))
     d["usage_locked"] = bool(d.get("usage_locked", 0))
+    d["origin_year"] = int(d.get("origin_year") or 0)
     return d
 
 
@@ -310,8 +362,23 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
             novel_usable = 1 if data.get("novel_usable") else 0
         else:
             novel_usable = 1 if inferred_usable else 0
-    heat_score = int(data.get("heat_score", 80))
+    cur_y = shanghai_now().year
+    raw_origin_year = int(data.get("origin_year") or 0)
+    origin_year = (
+        raw_origin_year
+        if 2005 <= raw_origin_year <= cur_y
+        else infer_meme_origin_year(
+            term,
+            meaning,
+            source_platform,
+            era_hint=str(data.get("era") or ""),
+            created_at=str(data.get("created_at") or ""),
+            current_year=cur_y,
+        )
+    )
+    raw_heat = int(data.get("heat_score", 86))
     is_pinned = 1 if data.get("is_pinned") else 0
+    heat_score = raw_heat if is_pinned else compute_time_decayed_heat(raw_heat, origin_year, current_year=cur_y)
     is_blocked = 1 if data.get("is_blocked") else 0
     usage_locked_arg = data.get("usage_locked")
     usage_locked_val = 1 if usage_locked_arg else 0
@@ -324,6 +391,12 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
             eff_usage_type = existing["usage_type"] if keep_locked else usage_type
             eff_novel_usable = existing["novel_usable"] if keep_locked else novel_usable
             eff_usage_locked = existing["usage_locked"] if usage_locked_arg is None else usage_locked_val
+            eff_origin_year = origin_year if origin_year > 0 else int(existing["origin_year"] or cur_y)
+            eff_heat = (
+                max(int(existing["heat_score"] or 0), heat_score)
+                if existing["is_pinned"]
+                else compute_time_decayed_heat(max(raw_heat, 82), eff_origin_year, current_year=cur_y)
+            )
             conn.execute(
                 """
                 UPDATE memes
@@ -336,7 +409,8 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                     usage_type = ?,
                     novel_usable = ?,
                     usage_locked = ?,
-                    heat_score = MAX(heat_score, ?),
+                    origin_year = ?,
+                    heat_score = ?,
                     updated_at = ?
                 WHERE id = ?
                 """,
@@ -352,7 +426,8 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                     eff_usage_type,
                     eff_novel_usable,
                     eff_usage_locked,
-                    heat_score,
+                    eff_origin_year,
+                    eff_heat,
                     ts,
                     existing["id"],
                 ),
@@ -365,9 +440,9 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
             INSERT INTO memes (
                 term, scene_tags, genre_tags, meaning, example_dialogue,
                 source_type, source_platform, usage_type, novel_usable, usage_locked,
-                heat_score, is_pinned, is_blocked,
+                origin_year, heat_score, is_pinned, is_blocked,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 term,
@@ -380,6 +455,7 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                 usage_type,
                 novel_usable,
                 usage_locked_val,
+                origin_year,
                 heat_score,
                 is_pinned,
                 is_blocked,
@@ -408,6 +484,7 @@ def update_meme_by_id(
         "usage_type",
         "novel_usable",
         "usage_locked",
+        "origin_year",
         "heat_score",
         "is_pinned",
         "is_blocked",
@@ -477,6 +554,7 @@ def query_memes(
     pinned_only: bool = False,
     blocked_only: bool = False,
     include_blocked: bool = False,
+    sort_by: str = "heat",
     limit: int = 50,
     offset: int = 0,
     db_path: Optional[str] = None,
@@ -519,6 +597,11 @@ def query_memes(
         params.extend([like_pat, like_pat, like_pat, like_pat])
 
     where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    order_sql = (
+        "ORDER BY m.is_pinned DESC, m.origin_year DESC, m.heat_score DESC, m.updated_at DESC"
+        if sort_by == "newest"
+        else "ORDER BY m.is_pinned DESC, m.heat_score DESC, m.origin_year DESC, m.updated_at DESC"
+    )
 
     with get_conn(db_path) as conn:
         total = conn.execute(f"SELECT COUNT(*) FROM memes m {where_sql}", params).fetchone()[0]
@@ -526,7 +609,7 @@ def query_memes(
             f"""
             SELECT m.* FROM memes m
             {where_sql}
-            ORDER BY m.is_pinned DESC, m.heat_score DESC, m.updated_at DESC
+            {order_sql}
             LIMIT ? OFFSET ?
             """,
             params + [limit, offset],
