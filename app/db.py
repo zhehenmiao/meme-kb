@@ -197,8 +197,16 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("ALTER TABLE memes ADD COLUMN novel_usable INTEGER NOT NULL DEFAULT 1")
             migrated_usage = True
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_novel_usable ON memes(novel_usable, usage_type)")
-        if migrated_usage:
+        strict_v2 = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'strict_usage_reclassify_v2'"
+        ).fetchone()
+        if migrated_usage or not strict_v2:
             _reclassify_memes_by_rules_in_conn(conn)
+            conn.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES ('strict_usage_reclassify_v2', '1', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value='1', updated_at=excluded.updated_at",
+                (now_iso(),),
+            )
         # One-time migration: convert legacy UTC task_logs timestamps to Asia/Shanghai (+8h)
         tz_migrated = conn.execute(
             "SELECT value FROM app_settings WHERE key = 'migrated_logs_tz_v1'"

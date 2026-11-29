@@ -919,6 +919,35 @@ def test_usage_taxonomy_novel_usable_filter_and_reclassify(client: TestClient):
     assert st["novel_usable"] >= 1
     assert st["news_event_memes"] >= 1
 
+    # 7. Strict report / exam / consumer / life-tip purge regression (user-reported cases)
+    dry_reports = [
+        ("国考图推难哭吧友", "形容国考图形推理题难到让人崩溃"),
+        ("开机广告协助关闭", "讽刺名义上给你选择、实际上层层设卡的伪解决方式"),
+        ("千万不要用纸巾包贵重物品", "血泪教训型劝世梗，评论区常演变成大型翻车现场"),
+        ("手机弹窗广告", "消费吐槽话题"),
+    ]
+    for term, meaning in dry_reports:
+        r = client.post(
+            "/api/memes",
+            headers=headers,
+            json={
+                "term": term,
+                "scene_tags": ["吐槽无语"],
+                "genre_tags": ["全题材通用"],
+                "meaning": meaning,
+                "source_type": "trending",
+                "heat_score": 84,
+            },
+        ).json()["item"]
+        assert r["usage_type"] == "news_event", f"{term} should be news_event"
+        assert r["novel_usable"] is False, f"{term} must NOT be novel_usable"
+
+    usable_after = client.get("/api/memes?novel_usable=1&limit=200", headers=headers).json()
+    usable_after_terms = {x["term"] for x in usable_after["items"]}
+    for term, _ in dry_reports:
+        assert term not in usable_after_terms
+
+
 
 
 

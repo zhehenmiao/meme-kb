@@ -571,7 +571,8 @@
             <option value="niche_media">🎬 视频/图梗</option>
           </select>
           <button class="btn-primary" onclick="openEditModal()">＋ 新增热梗</button>
-          <button id="reclassifyBtn" onclick="reclassifyMemes('rule')" title="按规则重新划分网文表达梗 vs 新闻热搜事件">🧹 清洗重标存量</button>
+          <button id="reclassifyBtn" onclick="reclassifyMemes('rule')" title="毫秒级规则严审：把新闻/考试/消费/生活提醒移出网文可用池">🧹 规则严洗</button>
+          <button id="reclassifyAiBtn" onclick="reclassifyMemes('ai')" title="调用 DeepSeek 逐条严审热榜中的网文可用词条，踢出无趣报告">🧠 AI 严审热榜</button>
           <button onclick="openExportModal()">📋 导出 Prompt</button>
           <button onclick="resetFilters()">重置</button>
         </div>
@@ -2032,14 +2033,21 @@
     }
 
     async function reclassifyMemes(mode = 'rule') {
-      const btn = document.getElementById('reclassifyBtn');
-      if (btn) { btn.disabled = true; btn.textContent = '⏳ 清洗中...'; }
+      const isAi = mode === 'ai';
+      const btn = document.getElementById(isAi ? 'reclassifyAiBtn' : 'reclassifyBtn');
+      const idleText = isAi ? '🧠 AI 严审热榜' : '🧹 规则严洗';
+      if (btn) { btn.disabled = true; btn.textContent = isAi ? '🧠 严审中...' : '⏳ 清洗中...'; }
       try {
-        const res = await api(`/api/memes/reclassify?mode=${mode}`, { method: 'POST' });
+        const qs = isAi ? 'mode=ai&only_trending=true&limit=200' : 'mode=rule';
+        const res = await api(`/api/memes/reclassify?${qs}`, { method: 'POST' });
         showToast(res.summary || '存量热梗重标完成');
+        if (res.job_id) {
+          const done = await pollJobUntilDone(res.job_id);
+          showToast(done.summary || 'AI 严审完成');
+        }
         await Promise.all([loadMemes(false), loadStats(), loadLogs()]);
       } catch (e) { showToast(e.message); }
-      finally { if (btn) { btn.disabled = false; btn.textContent = '🧹 清洗重标存量'; } }
+      finally { if (btn) { btn.disabled = false; btn.textContent = idleText; } }
     }
 
     async function toggleBlock(id, val) {

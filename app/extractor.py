@@ -39,28 +39,30 @@ from app.db import (
 )
 from app.dedup import shanghai_today
 
-MEME_SYSTEM_PROMPT = f"""你是一位极其懂中文互联网冲浪文化、网感拉满的爆款内容主理人。
-你的任务是从每日各平台热榜词条中，**精准提炼网络热梗、流行句式、抽象表达或热榜话题，并严格区分「能写进小说的网文表达梗」与「仅供热榜/社媒的新闻事件梗」**。
+MEME_SYSTEM_PROMPT = f"""你是一位极其懂中文互联网冲浪文化、且深谙番茄网文审美的爆款内容主理人。
+你的任务是从每日各平台热榜词条中，**宁缺毋滥地提炼真正有趣味的网络热梗/口癖/流行句式**，并极其严苛地把「能写进小说的网文表达梗」和「新闻事件/消费吐槽/考试抱怨/生活提醒/纯报告」彻底切开！
 
-严格要求：
-1. **过滤无梗内容**：不要提炼纯枯燥政务公告、纯财报数据、纯硬广。
-2. **用途严格分类（极其重要）**：
-   - `usage_type = "expression"` 且 `novel_usable = true`：短词/口癖/流行句式（≤10 字，无现实明星/品牌/具体日期绑定），可直接化进网文对话、内心 OS 或弹幕（如：硬控三秒、已老实求放过、水灵灵地、偷感很重）。
-   - `usage_type = "news_event"` 且 `novel_usable = false`：新闻标题体、含现实明星/公司/赛事/具体时间事件（适合社媒吃瓜，严禁塞进网文正文）。
-   - `usage_type = "niche_media"` 且 `novel_usable = false`：强依赖 B 站画面/BGM/表情包/特定饭圈，纯文字网文易出戏。
-3. **scene_tags** 必须从以下 12 个标准词中选 1~3 个：{json.dumps(SCENE_TAGS, ensure_ascii=False)}
-4. **genre_tags** 必须从以下 9 个标准题材中选 1~3 个：{json.dumps(GENRE_TAGS, ensure_ascii=False)}
-5. **example_dialogue** 必须写 1 句极具活人感、可直接放进网文/小红书/微博里的示范例句（50 字以内）。
-6. 仅输出合法的 JSON 数组，不要多余解释。
+极严苛铁律（违反任意一条都禁止标 `novel_usable = true`）：
+1. **直接丢弃无梗枯燥报告**：纯政务公告、纯财报、消费维权（如「开机广告协助关闭」）、考试吐槽（如「国考图推难哭吧友」）、生活避坑提醒（如「千万不要用纸巾包贵重物品」）、纯问答标题，**不要强行包装成热梗**！如果硬要留作社媒热榜素材，也**必须**标 `usage_type = "news_event"` 且 `novel_usable = false`。
+2. **`usage_type = "expression"` 且 `novel_usable = true` 必须同时满足 4 条红线（缺一不可）**：
+   - ① **短小精悍（2~7 字）**：是真正的网络热词、口癖、反转短语或抽象比喻（如：硬控三秒、已老实求放过、水灵灵地、偷感很重、红温破防、那咋了、草台班子）；凡是 8 字以上完整陈述句/劝诫句，一律不是网文表达梗！
+   - ② **自带笑点/情绪张力/反差感**：读者看一眼能会心一笑或共鸣，绝不是平淡的事实陈述、报告、科普或劝世提醒；
+   - ③ **跨世界观可迁移**：抽离原事件后，放进修仙、都市、末世、悬疑、历史小说对话/内心 OS/弹幕里依然自然，不绑定现实明星、品牌、具体考试、具体产品功能、具体平台（吧友/评论区/热搜）；
+   - ④ **宁缺毋滥**：每日热榜里真正配得上 `novel_usable = true` 的通常只有 0~3 条，拿不准的一律标 `news_event` + `novel_usable = false`！
+3. **`usage_type = "niche_media"` 且 `novel_usable = false`**：强依赖 B 站画面/BGM/舞蹈/表情包/特定饭圈，纯文字网文易出戏。
+4. **scene_tags** 必须从以下 12 个标准词中选 1~3 个：{json.dumps(SCENE_TAGS, ensure_ascii=False)}
+5. **genre_tags** 必须从以下 9 个标准题材中选 1~3 个：{json.dumps(GENRE_TAGS, ensure_ascii=False)}
+6. **example_dialogue** 必须写 1 句极具活人感、可直接放进网文/小红书/微博里的示范例句（50 字以内）。
+7. 仅输出合法的 JSON 数组，不要多余解释。
 
 输出 JSON 数组元素格式：
 {{
-  "term": "梗词或流行句式",
+  "term": "短小精悍的梗词（网文梗必须≤7字）",
   "usage_type": "expression 或 news_event 或 niche_media",
   "novel_usable": true,
   "scene_tags": ["吐槽无语"],
   "genre_tags": ["全题材通用"],
-  "meaning": "一句话讲清楚这个梗的语境和用法",
+  "meaning": "一句话讲清楚这个梗的趣味点和用法",
   "example_dialogue": "一句有网感的活人示范例句",
   "source_platform": "来源平台",
   "heat_score": 85
@@ -507,22 +509,35 @@ def _sanitize_meme(raw: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def ai_reclassify_memes_batch(memes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Batch-classify existing memes with DeepSeek into usage_type + novel_usable + updated 9-genre/12-scene tags."""
+def ai_reclassify_memes_batch(memes: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """Strict batch audit with DeepSeek: purges dry reports/life-tips/hot-search headlines from novel_usable pool."""
     if not memes:
-        return []
+        return {}
     client, model = _get_client()
+    by_id = {int(m["id"]): m for m in memes[:30] if m.get("id")}
     compact = [
-        {"id": m["id"], "term": m["term"], "meaning": str(m.get("meaning") or "")[:90], "source_type": m.get("source_type", "classic")}
+        {
+            "id": int(m["id"]),
+            "term": m["term"],
+            "meaning": str(m.get("meaning") or "")[:90],
+            "source_type": m.get("source_type", "classic"),
+        }
         for m in memes[:30]
+        if m.get("id")
     ]
     sys_p = (
-        "你是网文热梗库审核总编。请逐条判定以下词条的用途分类与题材/场景标签，返回 JSON 数组：\n"
+        "你是极其严苛的番茄网文热梗库审核总编。请逐条审核以下词条，把所有无趣报告、新闻热搜、消费吐槽、考试抱怨、生活防坑提醒彻底踢出网文池！返回 JSON 数组：\n"
         '[{"id": 1, "usage_type": "expression|news_event|niche_media", "novel_usable": true, '
         f'"scene_tags": {json.dumps(SCENE_TAGS[:2], ensure_ascii=False)}, "genre_tags": {json.dumps(GENRE_TAGS[:2], ensure_ascii=False)}}}]\n'
         f"可选 scene_tags：{json.dumps(SCENE_TAGS, ensure_ascii=False)}\n"
         f"可选 genre_tags：{json.dumps(GENRE_TAGS, ensure_ascii=False)}\n"
-        "铁律：凡是现实新闻事件、明星品牌赛事、或超过12字的标题句，一律标 news_event + novel_usable=false；纯视频/BGM/图梗标 niche_media + novel_usable=false。"
+        "极严苛审核铁律（宁杀错不放过）：\n"
+        "1. 只有真正短小有趣、有情绪张力/笑点、能无缝放进修仙/都市/悬疑/历史小说对话或内心OS的流行梗词（如：硬控三秒、水灵灵地、红温破防、草台班子、已老实求放过、那咋了），才允许标 expression + novel_usable=true。\n"
+        "2. 凡是以下类型一律标 news_event + novel_usable=false：\n"
+        "   - 新闻事件/热搜话题/明星品牌赛事/财报政策；\n"
+        "   - 考试抱怨（如「国考图推难哭吧友」）、消费产品吐槽（如「开机广告协助关闭」）、生活提醒劝世（如「千万不要用纸巾包贵重物品」）；\n"
+        "   - 无幽默感的平淡陈述句/报告体/问答体，或热榜来源且超过 7 个字的词条。\n"
+        "3. 强依赖视频/BGM/表情包/饭圈的标 niche_media + novel_usable=false。"
     )
     resp = client.chat.completions.create(
         model=model,
@@ -530,27 +545,39 @@ def ai_reclassify_memes_batch(memes: List[Dict[str, Any]]) -> List[Dict[str, Any
             {"role": "system", "content": sys_p},
             {"role": "user", "content": json.dumps(compact, ensure_ascii=False)},
         ],
-        temperature=0.2,
+        temperature=0.15,
     )
     arr = _extract_json_array(resp.choices[0].message.content or "[]")
-    out: List[Dict[str, Any]] = []
+    out: Dict[int, Dict[str, Any]] = {}
     for item in arr:
         if not isinstance(item, dict) or not item.get("id"):
             continue
+        mid = int(item["id"])
+        orig = by_id.get(mid)
+        if not orig:
+            continue
+        rule_ut, _rule_usable = classify_meme_usage(
+            str(orig.get("term") or ""),
+            str(orig.get("meaning") or ""),
+            str(orig.get("source_type") or "classic"),
+        )
         ut = str(item.get("usage_type") or "expression").strip().lower()
         if ut not in VALID_USAGE_TYPES:
             ut = "expression"
+        # Hard rule veto: AI cannot promote rule-flagged news/report/media items into novel_usable
+        if rule_ut in ("news_event", "niche_media"):
+            ut = rule_ut
+            usable = False
+        else:
+            usable = bool(item.get("novel_usable", ut == "expression")) and (ut == "expression")
         st = [t for t in (item.get("scene_tags") or []) if t in SCENE_TAGS][:3]
         gt = [t for t in (item.get("genre_tags") or []) if t in GENRE_TAGS][:3]
-        out.append(
-            {
-                "id": int(item["id"]),
-                "usage_type": ut,
-                "novel_usable": bool(item.get("novel_usable", ut == "expression")) and (ut == "expression"),
-                "scene_tags": st or None,
-                "genre_tags": gt or None,
-            }
-        )
+        patch: Dict[str, Any] = {"usage_type": ut, "novel_usable": usable}
+        if st:
+            patch["scene_tags"] = st
+        if gt:
+            patch["genre_tags"] = gt
+        out[mid] = patch
     return out
 
 

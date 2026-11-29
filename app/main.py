@@ -1150,8 +1150,10 @@ def reclassify_memes_endpoint(
     def _run_ai_reclassify() -> Dict[str, Any]:
         rule_res = reclassify_memes_by_rules(only_trending=only_trending)
         src_filter = "trending" if only_trending else ""
-        pool = query_memes(source_type=src_filter, limit=limit, offset=0)["items"]
+        # Focus AI audit on items currently marked novel_usable=True so DeepSeek purges subtle reports/life-tips
+        pool = query_memes(source_type=src_filter, novel_usable=True, limit=limit, offset=0)["items"]
         ai_updated = 0
+        demoted = 0
         batch_size = 25
         for i in range(0, len(pool), batch_size):
             chunk = pool[i : i + batch_size]
@@ -1159,16 +1161,26 @@ def reclassify_memes_endpoint(
             for item_id, patch in judgements.items():
                 if update_meme_by_id(item_id, patch):
                     ai_updated += 1
+                    if patch.get("novel_usable") is False:
+                        demoted += 1
         summary = (
-            f"AI 存量热梗复核完成：规则更新 {rule_res['updated']} 条，DeepSeek 复核并更新 {ai_updated}/{len(pool)} 条"
+            f"AI 严审完成：规则清洗 {rule_res['updated']} 条，DeepSeek 复核 {len(pool)} 条并剔出网文池 {demoted} 条"
         )
         add_task_log("reclassify_memes_ai", "success", summary)
-        return {"ok": True, "mode": "ai", "summary": summary, "rule": rule_res, "ai_updated": ai_updated, "ai_scanned": len(pool)}
+        return {
+            "ok": True,
+            "mode": "ai",
+            "summary": summary,
+            "rule": rule_res,
+            "ai_updated": ai_updated,
+            "ai_demoted": demoted,
+            "ai_scanned": len(pool),
+        }
 
     return _enqueue_job(
         background_tasks,
         kind="reclassify_ai",
-        start_summary=f"已启动 DeepSeek 批量复核存量热梗（最多 {limit} 条），完成后自动刷新...",
+        start_summary=f"已启动 DeepSeek 严审网文热梗池（最多 {limit} 条），完成后自动刷新...",
         fn=_run_ai_reclassify,
     )
 

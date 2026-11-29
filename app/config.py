@@ -78,39 +78,77 @@ VALID_USAGE_TYPES = {"expression", "news_event", "niche_media"}
 
 _NEWS_EVENT_KEYWORDS = (
     "回应", "官宣", "通报", "致歉", "道歉", "声明", "辟谣", "被查", "被抓", "塌房",
-    "发布会", "上市", "股价", "财报", "新政", "决赛", "夺冠", "爆冷", "热搜", "事件",
-    "风波", "曝光", "官方", "外交部", "警方", "法院", "宣布", "停售", "召回", "涨价",
-    "跌破", "离婚", "恋情", "票房", "开庭", "判决", "下架", "封号", "违约", "裁员潮",
-    "最新进展", "引发热议", "网友热议", "登上榜首", "正式发布", "全球首发",
+    "发布会", "上市", "股价", "财报", "新政", "新规", "决赛", "夺冠", "爆冷", "热搜",
+    "热榜", "事件", "风波", "曝光", "官方", "外交部", "警方", "法院", "宣布", "停售",
+    "召回", "涨价", "降价", "跌破", "离婚", "恋情", "票房", "开庭", "判决", "下架",
+    "封号", "违约", "裁员潮", "最新进展", "引发热议", "网友热议", "登上榜首", "正式发布",
+    "全球首发", "暗访", "调查", "统计", "报告", "试点", "补贴", "市值", "营收",
+)
+# Dry report / exam / consumer / life-tip / forum-meta topics that carry zero fiction humor
+_REPORT_TOPIC_KEYWORDS = (
+    "国考", "省考", "考研", "高考", "中考", "四六级", "教资", "行测", "申论", "图推",
+    "图形推理", "模拟题", "分数线", "录取", "调剂", "保研",
+    "开机广告", "协助关闭", "弹窗广告", "自动续费", "客服", "售后", "维权", "退款", "退货",
+    "物业", "社保", "医保", "公积金", "养老金", "利率", "汇率", "金价", "油价", "房价",
+    "千万不要", "千万别", "建议大家", "尽量不要", "血泪教训", "劝世", "避雷", "避坑",
+    "小妙招", "实用技巧", "攻略", "指南", "测评", "实测", "盘点", "汇总", "科普",
+    "吧友", "网友", "评论区", "翻车现场", "微博", "知乎", "贴吧", "抖音", "小红书",
+    "难哭", "看哭", "急哭", "气哭", "笑哭", "惊呆", "炸锅", "沸腾",
+    "为什么", "为何", "如何看待", "怎么评价", "贵重物品", "纸巾包",
+)
+_TRENDING_MEANING_REPORT_MARKERS = (
+    "评论区", "热搜", "热榜", "网友", "吧友", "国考", "考研", "高考", "开机广告",
+    "客服", "维权", "血泪教训", "劝世", "提醒别人", "避坑", "避雷", "消费", "新闻",
+    "热点事件", "官方通报", "发布会", "股价", "财报", "考试", "图形推理",
 )
 _NICHE_MEDIA_KEYWORDS = (
     "bgm", "配乐", "鬼畜视频", "舞蹈挑战", "手势舞", "卡点变装", "变装挑战", "转场视频",
     "表情包原图", "二创视频", "鬼畜区", "鬼畜调教", "直播切片", "剪辑模板",
 )
+_TRENDING_HEADLINE_PREFIXES = (
+    "千万不要", "千万别", "为什么", "为何", "如何", "怎么", "男子", "女子",
+    "老人", "夫妻", "高校", "多地", "全国", "建议", "警惕", "注意",
+)
 
 
 def classify_meme_usage(term: str, meaning: str = "", source_type: str = "classic") -> tuple[str, bool]:
-    """Deterministic classifier separating novel-usable expressions from news headlines and visual-only media memes."""
+    """Strict deterministic classifier separating genuine novel-usable slang from news, reports, life-tips and media memes."""
     t = str(term or "").strip()
     m = str(meaning or "").strip()
     low_t = t.lower()
+    low_m = m.lower()
     low_both = f"{t} {m}".lower()
 
-    # Visual/audio-dependent media memes
+    # 1. Visual/audio-dependent media memes
     if any(kw in low_both for kw in _NICHE_MEDIA_KEYWORDS):
         return "niche_media", False
 
-    # News headlines / real-world events / dates / overly long headline sentences
-    if len(t) >= 13 and source_type == "trending":
-        return "news_event", False
-    if len(t) >= 16:
-        return "news_event", False
-    if re.search(r"(?:20\d{2}年|\d{1,2}月\d{1,2}日)", t):
+    # 2. Hard date / news / report / life-tip keywords in term (applies to ALL sources)
+    if re.search(r"(?:20\d{2}年|\d{1,2}月\d{1,2}日|\d+%|第\d+届)", t):
         return "news_event", False
     if any(kw in low_t for kw in _NEWS_EVENT_KEYWORDS):
         return "news_event", False
-    if source_type == "trending" and sum(1 for kw in _NEWS_EVENT_KEYWORDS if kw in low_both) >= 2:
+    if any(kw in low_t for kw in _REPORT_TOPIC_KEYWORDS):
         return "news_event", False
+    if any(t.startswith(p) for p in _TRENDING_HEADLINE_PREFIXES):
+        return "news_event", False
+
+    # 3. Strict gate for daily scraped trending topics:
+    # Genuine reusable internet slang/idioms are concise (<=7 chars) & humor-driven;
+    # 8+ char trending items are overwhelmingly report/hot-search/PSA headlines.
+    if source_type == "trending":
+        if len(t) >= 8:
+            return "news_event", False
+        if any(kw in low_m for kw in _TRENDING_MEANING_REPORT_MARKERS):
+            return "news_event", False
+        if sum(1 for kw in _NEWS_EVENT_KEYWORDS if kw in low_both) >= 1:
+            return "news_event", False
+        if sum(1 for kw in _REPORT_TOPIC_KEYWORDS if kw in low_both) >= 1:
+            return "news_event", False
+    else:
+        # Classic curated library keeps longer idioms up to 13 chars unless news-like
+        if len(t) >= 14:
+            return "news_event", False
 
     return "expression", True
 
