@@ -359,22 +359,34 @@ def import_cnmeme_wiki(pages: int = 10, limit: int = 0, db_path: Optional[str] =
     return {"ok": True, "summary": summary, "created": created, "updated": updated}
 
 
-def import_all_github_bases(db_path: Optional[str] = None) -> Dict[str, Any]:
-    """Full import from classic GitHub repositories + latest cnmeme.wiki in one shot."""
-    r1 = import_bilibili_atlas_from_github(limit=0, db_path=db_path)
-    r2 = import_chime_from_github(limit=0, db_path=db_path)
-    r3 = import_ali_words_from_github(limit=0, db_path=db_path)
-    r4 = import_cnmeme_wiki(pages=10, limit=0, db_path=db_path)
-    total_created = sum(r.get("created", 0) for r in (r1, r2, r3, r4))
-    total_updated = sum(r.get("updated", 0) for r in (r1, r2, r3, r4))
-    any_ok = any(r.get("ok") for r in (r1, r2, r3, r4))
-    summary = f"一键全量导入完成：共新增 {total_created} 条，更新 {total_updated} 条"
-    details = "\n".join([r.get("summary", "") for r in (r1, r2, r3, r4)])
+def import_all_github_bases(
+    include_archived: bool = False,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Sync the 2 actively updated classic meme sources (cnmeme.wiki + BilibiliMemeAtlas) by default.
+    Pass include_archived=True to also pull archived CHIME + ali-words snapshots."""
+    r_cn = import_cnmeme_wiki(pages=10, limit=0, db_path=db_path)
+    r_bili = import_bilibili_atlas_from_github(limit=0, db_path=db_path)
+    parts: Dict[str, Any] = {"cnmeme": r_cn, "bilibili": r_bili}
+    runs = [r_cn, r_bili]
+    if include_archived:
+        r_chime = import_chime_from_github(limit=0, db_path=db_path)
+        r_ali = import_ali_words_from_github(limit=0, db_path=db_path)
+        parts["chime"] = r_chime
+        parts["ali_words"] = r_ali
+        runs.extend([r_chime, r_ali])
+
+    total_created = sum(r.get("created", 0) for r in runs)
+    total_updated = sum(r.get("updated", 0) for r in runs)
+    any_ok = any(r.get("ok") for r in runs)
+    scope_label = "全量四大底库" if include_archived else "两大活水底库（梗维基 + B站图鉴）"
+    summary = f"一键同步{scope_label}完成：共新增 {total_created} 条，更新 {total_updated} 条"
+    details = "\n".join([r.get("summary", "") for r in runs])
     add_task_log("import_all", "success" if any_ok else "failed", summary, details=details, db_path=db_path)
     return {
         "ok": any_ok,
         "summary": summary,
         "created": total_created,
         "updated": total_updated,
-        "parts": {"bilibili": r1, "chime": r2, "ali_words": r3, "cnmeme": r4},
+        "parts": parts,
     }

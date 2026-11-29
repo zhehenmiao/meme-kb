@@ -1013,15 +1013,15 @@
         <button class="btn-sm" onclick="closeModal('logsModal')">✕</button>
       </h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-        <button class="btn-hot" id="allBtn" onclick="importSource('all', 'allBtn', '⚡ 一键全量导入三大 GitHub 底库')">⚡ 一键全量导入三大 GitHub 底库</button>
+        <button class="btn-hot" id="allBtn" onclick="importSource('all', 'allBtn', '⚡ 一键同步两大活水底库 (梗维基 + B站)')">⚡ 一键同步两大活水底库 (梗维基 + B站)</button>
         <button id="maintBtn" onclick="runMaintenanceNow()">💾 备份数据库 & 清理旧图</button>
         <button onclick="loadLogs()">🔄 刷新日志</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
         <button class="btn-primary" id="cnmemeBtn" onclick="importSource('cnmeme', 'cnmemeBtn', '🌐 梗维基最新词库 (cnmeme.wiki)')">🌐 梗维基最新词库 (cnmeme.wiki)</button>
         <button class="btn-primary" id="biliBtn" onclick="importSource('bilibili', 'biliBtn', '📺 B站热梗全量 (BilibiliMemeAtlas)')">📺 B站热梗全量 (BilibiliMemeAtlas)</button>
-        <button class="btn-primary" id="chimeBtn" onclick="importSource('chime', 'chimeBtn', '📥 全网热梗全量 (CHIME)')">📥 全网热梗全量 (CHIME)</button>
-        <button class="btn-primary" id="aliBtn" onclick="importSource('ali-words', 'aliBtn', '💼 大厂黑话全量 (ali-words)')">💼 大厂黑话全量 (ali-words)</button>
+        <button id="chimeBtn" onclick="importSource('chime', 'chimeBtn', '📥 归档库：CHIME')">📥 归档库：CHIME</button>
+        <button id="aliBtn" onclick="importSource('ali-words', 'aliBtn', '💼 归档库：大厂黑话')">💼 归档库：大厂黑话</button>
       </div>
       <div id="logsList"></div>
       <div class="modal-footer">

@@ -1306,12 +1306,20 @@ def trigger_scrape(
 
 
 @app.post("/api/tasks/import-all", dependencies=[Depends(verify_admin_auth)])
-def trigger_import_all(background_tasks: BackgroundTasks):
+def trigger_import_all(
+    background_tasks: BackgroundTasks,
+    include_archived: bool = Query(default=False, description="是否一并拉取已归档的 CHIME / ali-words 旧库"),
+):
+    tip = (
+        "正在后台全量导入四大底库（梗维基 + B站 + CHIME + 大厂黑话）..."
+        if include_archived
+        else "正在后台同步两大活水经典底库（cnmeme.wiki 梗维基 + BilibiliMemeAtlas）..."
+    )
     return _enqueue_job(
         background_tasks,
         kind="import_all",
-        start_summary="正在后台全量导入 B站 + CHIME + 大厂黑话三大 GitHub 底库...",
-        fn=import_all_github_bases,
+        start_summary=tip,
+        fn=lambda: import_all_github_bases(include_archived=include_archived),
     )
 
 

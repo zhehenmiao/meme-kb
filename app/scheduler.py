@@ -418,6 +418,15 @@ def start_scheduler() -> None:
         return
     _scheduler = BackgroundScheduler(timezone="Asia/Shanghai")
     _register_scrape_jobs()
+    # Weekly zero-token sync of the 2 live classic meme bases (cnmeme.wiki + BilibiliMemeAtlas)
+    from app.importer import import_all_github_bases
+
+    _scheduler.add_job(
+        lambda: import_all_github_bases(include_archived=False),
+        trigger=CronTrigger(day_of_week="sun", hour=4, minute=15),
+        id="weekly_live_classic_sync",
+        replace_existing=True,
+    )
     _scheduler.start()
 
 
