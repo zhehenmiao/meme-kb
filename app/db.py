@@ -6,7 +6,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.config import DATA_DIR, clamp_wechat_pic_content, ensure_ai_disclaimer, settings
+from app.config import (
+    DATA_DIR,
+    VALID_USAGE_TYPES,
+    clamp_wechat_pic_content,
+    classify_meme_usage,
+    ensure_ai_disclaimer,
+    settings,
+)
 from app.dedup import (
     is_duplicate_news,
     normalize_title,
@@ -51,6 +58,8 @@ def init_db(db_path: Optional[str] = None) -> None:
                 example_dialogue TEXT NOT NULL DEFAULT '',
                 source_type TEXT NOT NULL DEFAULT 'classic',
                 source_platform TEXT NOT NULL DEFAULT 'manual',
+                usage_type TEXT NOT NULL DEFAULT 'expression',
+                novel_usable INTEGER NOT NULL DEFAULT 1,
                 heat_score INTEGER NOT NULL DEFAULT 80,
                 is_pinned INTEGER NOT NULL DEFAULT 0,
                 is_blocked INTEGER NOT NULL DEFAULT 0,
@@ -179,6 +188,17 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("ALTER TABLE daily_news ADD COLUMN is_used INTEGER NOT NULL DEFAULT 0")
         if "is_archived" not in news_cols:
             conn.execute("ALTER TABLE daily_news ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
+        meme_cols = {r[1] for r in conn.execute("PRAGMA table_info(memes)").fetchall()}
+        migrated_usage = False
+        if "usage_type" not in meme_cols:
+            conn.execute("ALTER TABLE memes ADD COLUMN usage_type TEXT NOT NULL DEFAULT 'expression'")
+            migrated_usage = True
+        if "novel_usable" not in meme_cols:
+            conn.execute("ALTER TABLE memes ADD COLUMN novel_usable INTEGER NOT NULL DEFAULT 1")
+            migrated_usage = True
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_novel_usable ON memes(novel_usable, usage_type)")
+        if migrated_usage:
+            _reclassify_memes_by_rules_in_conn(conn)
         # One-time migration: convert legacy UTC task_logs timestamps to Asia/Shanghai (+8h)
         tz_migrated = conn.execute(
             "SELECT value FROM app_settings WHERE key = 'migrated_logs_tz_v1'"
@@ -191,6 +211,42 @@ def init_db(db_path: Optional[str] = None) -> None:
             )
 
 
+def _reclassify_memes_by_rules_in_conn(
+    conn: sqlite3.Connection, only_trending: bool = False
+) -> Dict[str, int]:
+    sql = "SELECT id, term, meaning, source_type, usage_type, novel_usable FROM memes"
+    params: List[Any] = []
+    if only_trending:
+        sql += " WHERE source_type = ?"
+        params.append("trending")
+    rows = conn.execute(sql, params).fetchall()
+    counts = {"scanned": len(rows), "updated": 0, "expression": 0, "news_event": 0, "niche_media": 0}
+    ts = now_iso()
+    for r in rows:
+        usage_type, novel_usable = classify_meme_usage(
+            str(r["term"] or ""),
+            str(r["meaning"] or ""),
+            str(r["source_type"] or "classic"),
+        )
+        counts[usage_type] = counts.get(usage_type, 0) + 1
+        usable_int = 1 if novel_usable else 0
+        if r["usage_type"] != usage_type or int(r["novel_usable"]) != usable_int:
+            conn.execute(
+                "UPDATE memes SET usage_type = ?, novel_usable = ?, updated_at = ? WHERE id = ?",
+                (usage_type, usable_int, ts, r["id"]),
+            )
+            counts["updated"] += 1
+    return counts
+
+
+def reclassify_memes_by_rules(
+    only_trending: bool = False, db_path: Optional[str] = None
+) -> Dict[str, int]:
+    """Re-classify existing memes into expression / news_event / niche_media using deterministic rules."""
+    with get_conn(db_path) as conn:
+        return _reclassify_memes_by_rules_in_conn(conn, only_trending=only_trending)
+
+
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     d = dict(row)
     for key in ("scene_tags", "genre_tags"):
@@ -200,6 +256,8 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
             d[key] = []
     d["is_pinned"] = bool(d["is_pinned"])
     d["is_blocked"] = bool(d["is_blocked"])
+    d["usage_type"] = d.get("usage_type") or "expression"
+    d["novel_usable"] = bool(d.get("novel_usable", 1))
     return d
 
 
@@ -212,6 +270,20 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
     example_dialogue = (data.get("example_dialogue") or "").strip()
     source_type = data.get("source_type") or "classic"
     source_platform = data.get("source_platform") or "manual"
+    inferred_usage, inferred_usable = classify_meme_usage(term, meaning, source_type)
+    raw_usage = str(data.get("usage_type") or "").strip()
+    if raw_usage in VALID_USAGE_TYPES:
+        usage_type = raw_usage
+        if data.get("novel_usable") is not None:
+            novel_usable = 1 if data.get("novel_usable") else 0
+        else:
+            novel_usable = 1 if usage_type == "expression" else 0
+    else:
+        usage_type = inferred_usage
+        if data.get("novel_usable") is not None:
+            novel_usable = 1 if data.get("novel_usable") else 0
+        else:
+            novel_usable = 1 if inferred_usable else 0
     heat_score = int(data.get("heat_score", 80))
     is_pinned = 1 if data.get("is_pinned") else 0
     is_blocked = 1 if data.get("is_blocked") else 0
@@ -229,6 +301,8 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                     example_dialogue = CASE WHEN ? != '' THEN ? ELSE example_dialogue END,
                     source_type = ?,
                     source_platform = ?,
+                    usage_type = ?,
+                    novel_usable = ?,
                     heat_score = MAX(heat_score, ?),
                     updated_at = ?
                 WHERE id = ?
@@ -242,6 +316,8 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                     example_dialogue,
                     source_type,
                     source_platform,
+                    usage_type,
+                    novel_usable,
                     heat_score,
                     ts,
                     existing["id"],
@@ -254,9 +330,10 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
             """
             INSERT INTO memes (
                 term, scene_tags, genre_tags, meaning, example_dialogue,
-                source_type, source_platform, heat_score, is_pinned, is_blocked,
+                source_type, source_platform, usage_type, novel_usable,
+                heat_score, is_pinned, is_blocked,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 term,
@@ -266,6 +343,8 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                 example_dialogue,
                 source_type,
                 source_platform,
+                usage_type,
+                novel_usable,
                 heat_score,
                 is_pinned,
                 is_blocked,
@@ -286,18 +365,31 @@ def update_meme_by_id(meme_id: int, patch: Dict[str, Any], db_path: Optional[str
         "example_dialogue",
         "source_type",
         "source_platform",
+        "usage_type",
+        "novel_usable",
         "heat_score",
         "is_pinned",
         "is_blocked",
     }
+    clean_patch = {k: v for k, v in patch.items() if k in allowed and v is not None}
+    if "usage_type" in clean_patch:
+        ut = str(clean_patch["usage_type"]).strip()
+        if ut not in VALID_USAGE_TYPES:
+            clean_patch.pop("usage_type", None)
+        else:
+            clean_patch["usage_type"] = ut
+            if "novel_usable" not in clean_patch:
+                clean_patch["novel_usable"] = ut == "expression"
+    elif "novel_usable" in clean_patch:
+        if bool(clean_patch["novel_usable"]):
+            clean_patch["usage_type"] = "expression"
+
     sets: List[str] = []
     vals: List[Any] = []
-    for k, v in patch.items():
-        if k not in allowed or v is None:
-            continue
+    for k, v in clean_patch.items():
         if k in ("scene_tags", "genre_tags"):
             v = json.dumps(v, ensure_ascii=False)
-        elif k in ("is_pinned", "is_blocked"):
+        elif k in ("is_pinned", "is_blocked", "novel_usable"):
             v = 1 if v else 0
         elif k == "term":
             v = str(v).strip()
@@ -334,6 +426,8 @@ def query_memes(
     scene: str = "",
     genre: str = "",
     source_type: str = "",
+    usage_type: str = "",
+    novel_usable: Optional[bool] = None,
     pinned_only: bool = False,
     blocked_only: bool = False,
     include_blocked: bool = False,
@@ -353,6 +447,12 @@ def query_memes(
     if source_type:
         where.append("m.source_type = ?")
         params.append(source_type)
+    if usage_type in VALID_USAGE_TYPES:
+        where.append("m.usage_type = ?")
+        params.append(usage_type)
+    if novel_usable is not None:
+        where.append("m.novel_usable = ?")
+        params.append(1 if novel_usable else 0)
     if scene:
         where.append("m.scene_tags LIKE ?")
         params.append(f'%"{scene}"%')
@@ -544,6 +644,15 @@ def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
         pinned = conn.execute(
             "SELECT COUNT(*) FROM memes WHERE is_blocked = 0 AND is_pinned = 1"
         ).fetchone()[0]
+        novel_usable_cnt = conn.execute(
+            "SELECT COUNT(*) FROM memes WHERE is_blocked = 0 AND novel_usable = 1"
+        ).fetchone()[0]
+        news_event_cnt = conn.execute(
+            "SELECT COUNT(*) FROM memes WHERE is_blocked = 0 AND usage_type = 'news_event'"
+        ).fetchone()[0]
+        niche_media_cnt = conn.execute(
+            "SELECT COUNT(*) FROM memes WHERE is_blocked = 0 AND usage_type = 'niche_media'"
+        ).fetchone()[0]
         blocked = conn.execute("SELECT COUNT(*) FROM memes WHERE is_blocked = 1").fetchone()[0]
         news_total = conn.execute("SELECT COUNT(*) FROM daily_news WHERE is_archived = 0").fetchone()[0]
         news_today = conn.execute(
@@ -561,6 +670,9 @@ def get_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
             "classic": classic,
             "trending": trending,
             "pinned": pinned,
+            "novel_usable": novel_usable_cnt,
+            "news_event_memes": news_event_cnt,
+            "niche_media_memes": niche_media_cnt,
             "blocked": blocked,
             "news_total": news_total,
             "news_today": news_today,

@@ -26,6 +26,7 @@ from app.config import (
     PLATFORM_NEWS_RULES,
     SCENE_TAGS,
     TARGET_PLATFORMS,
+    USAGE_TYPES,
     WRITING_STYLES,
     ensure_ai_disclaimer,
     has_ai_disclaimer,
@@ -58,6 +59,7 @@ from app.db import (
     query_articles,
     query_memes,
     query_news,
+    reclassify_memes_by_rules,
     record_seen_topics,
     set_app_settings,
     update_article,
@@ -67,6 +69,7 @@ from app.db import (
 )
 from app.dedup import filter_unseen_raw_topics, is_duplicate_news, shanghai_today
 from app.extractor import (
+    ai_reclassify_memes_batch,
     build_smart_meme_pool,
     evaluate_article_quality,
     generate_dialogue_for_term,
@@ -278,6 +281,8 @@ class MemeCreateReq(BaseModel):
     example_dialogue: str = ""
     source_type: str = "classic"
     source_platform: str = "manual"
+    usage_type: Optional[str] = None
+    novel_usable: Optional[bool] = None
     heat_score: int = Field(default=85, ge=0, le=100)
     is_pinned: bool = False
 
@@ -290,6 +295,8 @@ class MemeUpdateReq(BaseModel):
     example_dialogue: Optional[str] = None
     source_type: Optional[str] = None
     source_platform: Optional[str] = None
+    usage_type: Optional[str] = None
+    novel_usable: Optional[bool] = None
     heat_score: Optional[int] = Field(default=None, ge=0, le=100)
     is_pinned: Optional[bool] = None
     is_blocked: Optional[bool] = None
@@ -441,6 +448,7 @@ def meta():
     return {
         "scene_tags": SCENE_TAGS,
         "genre_tags": GENRE_TAGS,
+        "usage_types": USAGE_TYPES,
         "news_categories": NEWS_CATEGORIES,
         "platform_catalog": PLATFORM_CATALOG,
         "enabled_platforms": enabled,
@@ -1100,6 +1108,8 @@ def list_memes(
     scene: str = Query(default="", description="情绪/场景标签"),
     genre: str = Query(default="", description="题材标签"),
     source_type: str = Query(default="", description="classic 或 trending"),
+    usage_type: str = Query(default="", description="expression / news_event / niche_media"),
+    novel_usable: Optional[bool] = Query(default=None, description="仅看网文可用(1/true)或不可用(0/false)"),
     pinned_only: bool = Query(default=False),
     blocked_only: bool = Query(default=False),
     include_blocked: bool = Query(default=False),
@@ -1111,11 +1121,55 @@ def list_memes(
         scene=scene,
         genre=genre,
         source_type=source_type,
+        usage_type=usage_type,
+        novel_usable=novel_usable,
         pinned_only=pinned_only,
         blocked_only=blocked_only,
         include_blocked=include_blocked,
         limit=limit,
         offset=offset,
+    )
+
+
+@app.post("/api/memes/reclassify", dependencies=[Depends(verify_admin_auth)])
+def reclassify_memes_endpoint(
+    background_tasks: BackgroundTasks,
+    mode: str = Query(default="rule", description="rule（毫秒级规则重标）或 ai（DeepSeek 批量复核）"),
+    only_trending: bool = Query(default=False, description="是否仅扫描热榜来源"),
+    limit: int = Query(default=150, ge=10, le=500, description="AI 复核最大条数"),
+):
+    if mode != "ai":
+        res = reclassify_memes_by_rules(only_trending=only_trending)
+        summary = (
+            f"存量热梗规则重标完成：扫描 {res['scanned']} 条，更新 {res['updated']} 条"
+            f"（网文表达 {res['expression']} / 新闻事件 {res['news_event']} / 视频图梗 {res['niche_media']}）"
+        )
+        add_task_log("reclassify_memes", "success", summary)
+        return {"ok": True, "mode": "rule", "summary": summary, **res}
+
+    def _run_ai_reclassify() -> Dict[str, Any]:
+        rule_res = reclassify_memes_by_rules(only_trending=only_trending)
+        src_filter = "trending" if only_trending else ""
+        pool = query_memes(source_type=src_filter, limit=limit, offset=0)["items"]
+        ai_updated = 0
+        batch_size = 25
+        for i in range(0, len(pool), batch_size):
+            chunk = pool[i : i + batch_size]
+            judgements = ai_reclassify_memes_batch(chunk)
+            for item_id, patch in judgements.items():
+                if update_meme_by_id(item_id, patch):
+                    ai_updated += 1
+        summary = (
+            f"AI 存量热梗复核完成：规则更新 {rule_res['updated']} 条，DeepSeek 复核并更新 {ai_updated}/{len(pool)} 条"
+        )
+        add_task_log("reclassify_memes_ai", "success", summary)
+        return {"ok": True, "mode": "ai", "summary": summary, "rule": rule_res, "ai_updated": ai_updated, "ai_scanned": len(pool)}
+
+    return _enqueue_job(
+        background_tasks,
+        kind="reclassify_ai",
+        start_summary=f"已启动 DeepSeek 批量复核存量热梗（最多 {limit} 条），完成后自动刷新...",
+        fn=_run_ai_reclassify,
     )
 
 
@@ -1162,10 +1216,19 @@ def export_prompt(
     scene: str = Query(default=""),
     genre: str = Query(default=""),
     source_type: str = Query(default=""),
+    usage_type: str = Query(default=""),
+    novel_usable: Optional[bool] = Query(default=None),
     limit: int = Query(default=20, ge=1, le=60),
 ):
     """Export memes formatted as a ready-to-use Markdown prompt block."""
-    res = query_memes(scene=scene, genre=genre, source_type=source_type, limit=limit)
+    res = query_memes(
+        scene=scene,
+        genre=genre,
+        source_type=source_type,
+        usage_type=usage_type,
+        novel_usable=novel_usable,
+        limit=limit,
+    )
     items = res["items"]
     lines = [
         "【网络热梗素材库】",

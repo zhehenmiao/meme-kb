@@ -19,10 +19,12 @@ from app.config import (
     PLATFORM_TITLE_LIMITS,
     SCENE_TAGS,
     TARGET_PLATFORMS,
+    VALID_USAGE_TYPES,
     WECHAT_PIC_MAX_CHARS,
     WRITING_STYLES,
     XHS_SENSITIVE_REPLACEMENTS,
     clamp_wechat_pic_content,
+    classify_meme_usage,
     ensure_ai_disclaimer,
     has_ai_disclaimer,
     sanitize_xhs_text,
@@ -38,19 +40,24 @@ from app.db import (
 from app.dedup import shanghai_today
 
 MEME_SYSTEM_PROMPT = f"""你是一位极其懂中文互联网冲浪文化、网感拉满的爆款内容主理人。
-你的任务是从每日各平台热榜词条中，**精准提炼适合日常发帖、吐槽、写文章的网络热梗、流行句式、抽象热点或评论区金句**。
+你的任务是从每日各平台热榜词条中，**精准提炼网络热梗、流行句式、抽象表达或热榜话题，并严格区分「能写进小说的网文表达梗」与「仅供热榜/社媒的新闻事件梗」**。
 
 严格要求：
-1. **过滤无梗内容**：不要提炼纯枯燥的政务公告、纯财报数据、纯硬广。
-2. **只留有网感的**：挑选真正好玩、有情绪张力、能自然说出口的梗或流行表达（每次提炼 5~12 条，宁缺毋滥）。
-3. **scene_tags** 必须从以下列表中选 1~3 个：{json.dumps(SCENE_TAGS, ensure_ascii=False)}
-4. **genre_tags** 必须从以下列表中选 1~3 个：{json.dumps(GENRE_TAGS, ensure_ascii=False)}
-5. **example_dialogue** 必须写 1 句极具活人感、可直接放进小红书/微博/文章里的示范例句（50 字以内）。
+1. **过滤无梗内容**：不要提炼纯枯燥政务公告、纯财报数据、纯硬广。
+2. **用途严格分类（极其重要）**：
+   - `usage_type = "expression"` 且 `novel_usable = true`：短词/口癖/流行句式（≤10 字，无现实明星/品牌/具体日期绑定），可直接化进网文对话、内心 OS 或弹幕（如：硬控三秒、已老实求放过、水灵灵地、偷感很重）。
+   - `usage_type = "news_event"` 且 `novel_usable = false`：新闻标题体、含现实明星/公司/赛事/具体时间事件（适合社媒吃瓜，严禁塞进网文正文）。
+   - `usage_type = "niche_media"` 且 `novel_usable = false`：强依赖 B 站画面/BGM/表情包/特定饭圈，纯文字网文易出戏。
+3. **scene_tags** 必须从以下 12 个标准词中选 1~3 个：{json.dumps(SCENE_TAGS, ensure_ascii=False)}
+4. **genre_tags** 必须从以下 9 个标准题材中选 1~3 个：{json.dumps(GENRE_TAGS, ensure_ascii=False)}
+5. **example_dialogue** 必须写 1 句极具活人感、可直接放进网文/小红书/微博里的示范例句（50 字以内）。
 6. 仅输出合法的 JSON 数组，不要多余解释。
 
 输出 JSON 数组元素格式：
 {{
   "term": "梗词或流行句式",
+  "usage_type": "expression 或 news_event 或 niche_media",
+  "novel_usable": true,
   "scene_tags": ["吐槽无语"],
   "genre_tags": ["全题材通用"],
   "meaning": "一句话讲清楚这个梗的语境和用法",
@@ -469,20 +476,82 @@ def _sanitize_meme(raw: Dict[str, Any]) -> Dict[str, Any]:
         return {}
     scene_tags = [t for t in (raw.get("scene_tags") or []) if t in SCENE_TAGS] or ["吐槽无语"]
     genre_tags = [t for t in (raw.get("genre_tags") or []) if t in GENRE_TAGS] or ["全题材通用"]
+    meaning = str(raw.get("meaning") or "").strip()[:300]
     try:
         heat = max(50, min(100, int(raw.get("heat_score", 85))))
     except Exception:
         heat = 85
+
+    rule_ut, rule_usable = classify_meme_usage(term, meaning, "trending")
+    raw_ut = str(raw.get("usage_type") or "").strip().lower()
+    # Hard rule guardrail: obvious news headlines / visual-only tags cannot be promoted to novel expression
+    if rule_ut in ("news_event", "niche_media"):
+        usage_type, novel_usable = rule_ut, False
+    elif raw_ut in VALID_USAGE_TYPES:
+        usage_type = raw_ut
+        novel_usable = bool(raw.get("novel_usable", usage_type == "expression")) and (usage_type == "expression")
+    else:
+        usage_type, novel_usable = rule_ut, rule_usable
+
     return {
         "term": term[:80],
         "scene_tags": scene_tags[:3],
         "genre_tags": genre_tags[:3],
-        "meaning": str(raw.get("meaning") or "").strip()[:300],
+        "meaning": meaning,
         "example_dialogue": str(raw.get("example_dialogue") or "").strip()[:300],
         "source_type": "trending",
         "source_platform": str(raw.get("source_platform") or "热榜").strip()[:30],
+        "usage_type": usage_type,
+        "novel_usable": novel_usable,
         "heat_score": heat,
     }
+
+
+def ai_reclassify_memes_batch(memes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Batch-classify existing memes with DeepSeek into usage_type + novel_usable + updated 9-genre/12-scene tags."""
+    if not memes:
+        return []
+    client, model = _get_client()
+    compact = [
+        {"id": m["id"], "term": m["term"], "meaning": str(m.get("meaning") or "")[:90], "source_type": m.get("source_type", "classic")}
+        for m in memes[:30]
+    ]
+    sys_p = (
+        "你是网文热梗库审核总编。请逐条判定以下词条的用途分类与题材/场景标签，返回 JSON 数组：\n"
+        '[{"id": 1, "usage_type": "expression|news_event|niche_media", "novel_usable": true, '
+        f'"scene_tags": {json.dumps(SCENE_TAGS[:2], ensure_ascii=False)}, "genre_tags": {json.dumps(GENRE_TAGS[:2], ensure_ascii=False)}}}]\n'
+        f"可选 scene_tags：{json.dumps(SCENE_TAGS, ensure_ascii=False)}\n"
+        f"可选 genre_tags：{json.dumps(GENRE_TAGS, ensure_ascii=False)}\n"
+        "铁律：凡是现实新闻事件、明星品牌赛事、或超过12字的标题句，一律标 news_event + novel_usable=false；纯视频/BGM/图梗标 niche_media + novel_usable=false。"
+    )
+    resp = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": sys_p},
+            {"role": "user", "content": json.dumps(compact, ensure_ascii=False)},
+        ],
+        temperature=0.2,
+    )
+    arr = _extract_json_array(resp.choices[0].message.content or "[]")
+    out: List[Dict[str, Any]] = []
+    for item in arr:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        ut = str(item.get("usage_type") or "expression").strip().lower()
+        if ut not in VALID_USAGE_TYPES:
+            ut = "expression"
+        st = [t for t in (item.get("scene_tags") or []) if t in SCENE_TAGS][:3]
+        gt = [t for t in (item.get("genre_tags") or []) if t in GENRE_TAGS][:3]
+        out.append(
+            {
+                "id": int(item["id"]),
+                "usage_type": ut,
+                "novel_usable": bool(item.get("novel_usable", ut == "expression")) and (ut == "expression"),
+                "scene_tags": st or None,
+                "genre_tags": gt or None,
+            }
+        )
+    return out
 
 
 def _sanitize_news(raw: Dict[str, Any], news_date: str) -> Dict[str, Any]:

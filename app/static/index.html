@@ -238,6 +238,9 @@
     .badge-draft { background: var(--ba-yellow-soft); color: #A67300; border: 1px solid #FFE28A; }
     .badge-ready { background: var(--ba-green-soft); color: #15803D; border: 1px solid #86EFAC; }
     .badge-published { background: #EBF6FF; color: var(--ba-blue); border: 1px solid #9FD8FF; }
+    .badge-novel { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+    .badge-news-event { background: #FFF7ED; color: #C2410C; border: 1px solid #FED7AA; }
+    .badge-niche-media { background: #F5F3FF; color: #6D28D9; border: 1px solid #DDD6FE; }
 
     .card-tags { display: flex; flex-wrap: wrap; gap: 5px; }
     .mini-tag {
@@ -560,7 +563,15 @@
             <option value="pinned">📌 仅看置顶神梗</option>
             <option value="blocked">🚫 查看已屏蔽</option>
           </select>
+          <select id="usageSelect" onchange="loadMemes()">
+            <option value="">全部用途</option>
+            <option value="novel_usable">✍️ 仅网文可用</option>
+            <option value="expression">✍️ 网文表达梗</option>
+            <option value="news_event">📰 新闻/热搜事件</option>
+            <option value="niche_media">🎬 视频/图梗</option>
+          </select>
           <button class="btn-primary" onclick="openEditModal()">＋ 新增热梗</button>
+          <button id="reclassifyBtn" onclick="reclassifyMemes('rule')" title="按规则重新划分网文表达梗 vs 新闻热搜事件">🧹 清洗重标存量</button>
           <button onclick="openExportModal()">📋 导出 Prompt</button>
           <button onclick="resetFilters()">重置</button>
         </div>
@@ -653,6 +664,14 @@
           <select id="editSourceType">
             <option value="classic">⭐ 经典底库</option>
             <option value="trending">🔥 热榜新梗</option>
+          </select>
+        </div>
+        <div class="form-group" style="flex:1">
+          <label>用途分类（决定网文是否调用）</label>
+          <select id="editUsageType">
+            <option value="expression">✍️ 网文表达梗（网文可用）</option>
+            <option value="news_event">📰 新闻/热搜事件（仅热榜）</option>
+            <option value="niche_media">🎬 视频/图梗/强圈层（仅热榜）</option>
           </select>
         </div>
         <div class="form-group" style="flex:1">
@@ -1194,6 +1213,7 @@
       document.getElementById('searchInput').value = '';
       document.getElementById('genreSelect').value = '';
       document.getElementById('sourceSelect').value = '';
+      document.getElementById('usageSelect').value = '';
       state.activeScene = '';
       renderSceneTagBar();
       loadMemes();
@@ -1207,7 +1227,8 @@
       document.getElementById('statNews').textContent = `${s.news_today} / ${s.news_total}`;
       document.getElementById('statNewsSub').textContent = `今日 ${s.today} 新闻 ${s.news_today} 条`;
       document.getElementById('statMemes').textContent = s.total;
-      document.getElementById('statMemesSub').textContent = `经典 ${s.classic} · 热榜 ${s.trending} · 置顶 ${s.pinned}`;
+      const novelPart = s.novel_usable !== undefined ? ` · 网文可用 ${s.novel_usable}` : '';
+      document.getElementById('statMemesSub').textContent = `经典 ${s.classic} · 热榜 ${s.trending}${novelPart}`;
       document.getElementById('statReady').textContent = s.articles_ready;
       document.getElementById('statArticlesSub').textContent = `累计生成成稿 ${s.articles_total} 篇`;
       document.getElementById('statPlatforms').textContent = `${platCount} / ${platTotal}`;
@@ -1864,6 +1885,7 @@
       const q = document.getElementById('searchInput').value.trim();
       const genre = document.getElementById('genreSelect').value;
       const src = document.getElementById('sourceSelect').value;
+      const usage = document.getElementById('usageSelect') ? document.getElementById('usageSelect').value : '';
       const offset = append ? state.memes.length : 0;
 
       const params = new URLSearchParams({ limit: String(state.pageSize), offset: String(offset) });
@@ -1873,6 +1895,8 @@
       if (src === 'classic' || src === 'trending') params.set('source_type', src);
       if (src === 'pinned') params.set('pinned_only', 'true');
       if (src === 'blocked') params.set('blocked_only', 'true');
+      if (usage === 'novel_usable') params.set('novel_usable', 'true');
+      else if (usage) params.set('usage_type', usage);
 
       const data = await api(`/api/memes?${params.toString()}`);
       const batch = data.items || [];
@@ -1898,14 +1922,27 @@
       btn.style.display = state.memes.length < state.memesTotal ? 'inline-flex' : 'none';
     }
 
+    function renderUsageBadge(m) {
+      const ut = m.usage_type || 'expression';
+      if (m.novel_usable !== false && ut === 'expression') {
+        return '<span class="badge badge-novel">✍️ 网文可用</span>';
+      }
+      if (ut === 'niche_media') {
+        return '<span class="badge badge-niche-media">🎬 视频/图梗</span>';
+      }
+      return '<span class="badge badge-news-event">📰 新闻事件</span>';
+    }
+
     function buildCardHtml(m) {
       const picked = state.pickedMemes.has(m.id);
+      const isNovel = m.novel_usable !== false;
       return `
         <article class="card ${m.is_pinned ? 'pinned' : ''} ${m.is_blocked ? 'blocked' : ''}" data-meme-id="${m.id}">
           <div class="card-head">
             <div class="card-title">${escapeHtml(m.term)}</div>
             <div class="badges">
               ${m.is_pinned ? '<span class="badge badge-pin">📌 置顶</span>' : ''}
+              ${renderUsageBadge(m)}
               <span class="badge ${m.source_type === 'trending' ? 'badge-trending' : 'badge-classic'}">
                 ${m.source_type === 'trending' ? '🔥 热榜' : '⭐ 经典'}
               </span>
@@ -1926,6 +1963,7 @@
             <div class="card-meta">来源: ${escapeHtml(m.source_platform)} · ${escapeHtml((m.updated_at || '').slice(0, 10))}</div>
             <div class="card-ops">
               <button id="memePickBtn-${m.id}" class="btn-sm ${picked ? 'btn-selected' : ''}" onclick="togglePickMeme(${m.id}, '${escapeHtml(m.term)}')">${picked ? '✓ 已选写稿' : '＋ 写稿'}</button>
+              <button class="btn-sm" onclick="toggleNovelUsable(${m.id}, ${!isNovel})" title="切换是否供番茄网文工作台调用">${isNovel ? '📰 标仅热榜' : '✍️ 标网文可用'}</button>
               <button class="btn-sm" onclick="copyOne(${m.id})">复制</button>
               <button class="btn-sm" onclick="togglePin(${m.id}, ${!m.is_pinned})">${m.is_pinned ? '取消置顶' : '置顶'}</button>
               <button class="btn-sm" onclick="openEditModal(${m.id})">编辑</button>
@@ -1978,6 +2016,32 @@
       } catch (e) { showToast(e.message); }
     }
 
+    async function toggleNovelUsable(id, val) {
+      try {
+        const payload = val
+          ? { usage_type: 'expression', novel_usable: true }
+          : { usage_type: 'news_event', novel_usable: false };
+        const res = await api(`/api/memes/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+        const uf = document.getElementById('usageSelect') ? document.getElementById('usageSelect').value : '';
+        if ((uf === 'novel_usable' || uf === 'expression') && !val) removeCardInPlace(id);
+        else if ((uf === 'news_event' || uf === 'niche_media') && val) removeCardInPlace(id);
+        else if (res.item) patchCardInPlace(res.item);
+        loadStats();
+        showToast(val ? '已标记为✍️网文可用' : '已标记为📰仅热榜新闻（网文工作台不再拉取）');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function reclassifyMemes(mode = 'rule') {
+      const btn = document.getElementById('reclassifyBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ 清洗中...'; }
+      try {
+        const res = await api(`/api/memes/reclassify?mode=${mode}`, { method: 'POST' });
+        showToast(res.summary || '存量热梗重标完成');
+        await Promise.all([loadMemes(false), loadStats(), loadLogs()]);
+      } catch (e) { showToast(e.message); }
+      finally { if (btn) { btn.disabled = false; btn.textContent = '🧹 清洗重标存量'; } }
+    }
+
     async function toggleBlock(id, val) {
       try {
         await api(`/api/memes/${id}`, { method: 'PATCH', body: JSON.stringify({ is_blocked: val }) });
@@ -2016,6 +2080,7 @@
       document.getElementById('editMeaning').value = m ? m.meaning : '';
       document.getElementById('editDialogue').value = m ? m.example_dialogue : '';
       document.getElementById('editSourceType').value = m ? m.source_type : 'classic';
+      document.getElementById('editUsageType').value = m ? (m.usage_type || 'expression') : 'expression';
       document.getElementById('editHeat').value = m ? m.heat_score : 85;
       renderTagCheckboxes('editSceneTags', state.meta.scene_tags, m ? m.scene_tags : ['吐槽无语']);
       renderTagCheckboxes('editGenreTags', state.meta.genre_tags, m ? m.genre_tags : ['全题材通用']);
@@ -2042,6 +2107,7 @@
 
     async function saveMeme() {
       const id = document.getElementById('editId').value;
+      const usageType = document.getElementById('editUsageType').value || 'expression';
       const payload = {
         term: document.getElementById('editTerm').value.trim(),
         scene_tags: getCheckedValues('editSceneTags'),
@@ -2049,6 +2115,8 @@
         meaning: document.getElementById('editMeaning').value.trim(),
         example_dialogue: document.getElementById('editDialogue').value.trim(),
         source_type: document.getElementById('editSourceType').value,
+        usage_type: usageType,
+        novel_usable: usageType === 'expression',
         heat_score: parseInt(document.getElementById('editHeat').value || '85', 10),
       };
       if (!payload.term) { showToast('梗词不能为空'); return; }
@@ -2117,10 +2185,13 @@
     async function openExportModal() {
       const genre = document.getElementById('genreSelect').value;
       const src = document.getElementById('sourceSelect').value;
+      const usage = document.getElementById('usageSelect') ? document.getElementById('usageSelect').value : '';
       const params = new URLSearchParams({ limit: '25' });
       if (genre) params.set('genre', genre);
       if (state.activeScene) params.set('scene', state.activeScene);
       if (src === 'classic' || src === 'trending') params.set('source_type', src);
+      if (usage === 'novel_usable') params.set('novel_usable', 'true');
+      else if (usage) params.set('usage_type', usage);
       const md = await api(`/api/export/prompt?${params.toString()}`);
       document.getElementById('exportTextarea').value = md;
       openModal('exportModal');

@@ -53,6 +53,8 @@ SCENE_TAGS = [
     "中二热血",
     "摆烂自嘲",
     "谐音玩梗",
+    "细思极恐",
+    "弹幕刷屏",
 ]
 
 GENRE_TAGS = [
@@ -62,7 +64,55 @@ GENRE_TAGS = [
     "末世爽剧",
     "校园二次元",
     "古风宫斗",
+    "规则悬疑",
+    "历史架空",
+    "年代市井",
 ]
+
+USAGE_TYPES: List[Dict[str, object]] = [
+    {"id": "expression", "name": "✍️ 网文表达梗", "novel_usable": True, "desc": "短词/句式/口癖，可直接化进小说台词、弹幕与内心OS"},
+    {"id": "news_event", "name": "📰 新闻/热搜事件", "novel_usable": False, "desc": "含现实人名/品牌/赛事/新闻标题体，仅供热榜与社媒，写小说自动屏蔽"},
+    {"id": "niche_media", "name": "🎬 视频/图梗/强圈层", "novel_usable": False, "desc": "强依赖视频BGM/表情包/小众圈层，纯文字网文易出戏"},
+]
+VALID_USAGE_TYPES = {"expression", "news_event", "niche_media"}
+
+_NEWS_EVENT_KEYWORDS = (
+    "回应", "官宣", "通报", "致歉", "道歉", "声明", "辟谣", "被查", "被抓", "塌房",
+    "发布会", "上市", "股价", "财报", "新政", "决赛", "夺冠", "爆冷", "热搜", "事件",
+    "风波", "曝光", "官方", "外交部", "警方", "法院", "宣布", "停售", "召回", "涨价",
+    "跌破", "离婚", "恋情", "票房", "开庭", "判决", "下架", "封号", "违约", "裁员潮",
+    "最新进展", "引发热议", "网友热议", "登上榜首", "正式发布", "全球首发",
+)
+_NICHE_MEDIA_KEYWORDS = (
+    "bgm", "配乐", "鬼畜视频", "舞蹈挑战", "手势舞", "卡点变装", "变装挑战", "转场视频",
+    "表情包原图", "二创视频", "鬼畜区", "鬼畜调教", "直播切片", "剪辑模板",
+)
+
+
+def classify_meme_usage(term: str, meaning: str = "", source_type: str = "classic") -> tuple[str, bool]:
+    """Deterministic classifier separating novel-usable expressions from news headlines and visual-only media memes."""
+    t = str(term or "").strip()
+    m = str(meaning or "").strip()
+    low_t = t.lower()
+    low_both = f"{t} {m}".lower()
+
+    # Visual/audio-dependent media memes
+    if any(kw in low_both for kw in _NICHE_MEDIA_KEYWORDS):
+        return "niche_media", False
+
+    # News headlines / real-world events / dates / overly long headline sentences
+    if len(t) >= 13 and source_type == "trending":
+        return "news_event", False
+    if len(t) >= 16:
+        return "news_event", False
+    if re.search(r"(?:20\d{2}年|\d{1,2}月\d{1,2}日)", t):
+        return "news_event", False
+    if any(kw in low_t for kw in _NEWS_EVENT_KEYWORDS):
+        return "news_event", False
+    if source_type == "trending" and sum(1 for kw in _NEWS_EVENT_KEYWORDS if kw in low_both) >= 2:
+        return "news_event", False
+
+    return "expression", True
 
 NEWS_CATEGORIES = [
     "科技AI",

@@ -829,6 +829,98 @@ def test_pro_features_body_enrich_watermark_themes_comments_quality(client: Test
     assert fresh_orphan.exists()
 
 
+def test_usage_taxonomy_novel_usable_filter_and_reclassify(client: TestClient):
+    login = client.post("/api/auth/login", json={"password": "testpass"})
+    headers = {"X-Admin-Token": login.json()["token"]}
+
+    # 1. Meta exposes 3 usage_types, 9 genre_tags, 12 scene_tags
+    meta = client.get("/api/meta").json()
+    assert len(meta["genre_tags"]) == 9
+    assert {"规则悬疑", "历史架空", "年代市井"}.issubset(set(meta["genre_tags"]))
+    assert len(meta["scene_tags"]) == 12
+    assert {"细思极恐", "弹幕刷屏"}.issubset(set(meta["scene_tags"]))
+    assert len(meta["usage_types"]) == 3
+
+    # 2. Auto-classification on POST /api/memes separates expression vs news_event vs niche_media
+    m_expr = client.post(
+        "/api/memes",
+        headers=headers,
+        json={
+            "term": "规则卡Bug",
+            "scene_tags": ["细思极恐"],
+            "genre_tags": ["规则悬疑"],
+            "meaning": "把死亡规则当系统漏洞反向利用",
+            "source_type": "trending",
+            "heat_score": 95,
+        },
+    ).json()["item"]
+    assert m_expr["usage_type"] == "expression"
+    assert m_expr["novel_usable"] is True
+
+    m_news = client.post(
+        "/api/memes",
+        headers=headers,
+        json={
+            "term": "某明星官宣离婚引发网友热议",
+            "scene_tags": ["恋爱吃瓜"],
+            "genre_tags": ["全题材通用"],
+            "meaning": "娱乐圈突发热点新闻事件",
+            "source_type": "trending",
+            "heat_score": 99,
+        },
+    ).json()["item"]
+    assert m_news["usage_type"] == "news_event"
+    assert m_news["novel_usable"] is False
+
+    m_niche = client.post(
+        "/api/memes",
+        headers=headers,
+        json={
+            "term": "抽象鬼畜视频BGM转场",
+            "scene_tags": ["谐音玩梗"],
+            "genre_tags": ["全题材通用"],
+            "meaning": "需要配合视频画面与BGM剪辑才能看懂",
+            "source_type": "trending",
+            "heat_score": 90,
+        },
+    ).json()["item"]
+    assert m_niche["usage_type"] == "niche_media"
+    assert m_niche["novel_usable"] is False
+
+    # 3. GET /api/memes?novel_usable=1 strictly hides news_event & niche_media
+    usable_res = client.get("/api/memes?novel_usable=1&limit=200", headers=headers).json()
+    usable_terms = {x["term"] for x in usable_res["items"]}
+    assert "规则卡Bug" in usable_terms
+    assert "某明星官宣离婚引发网友热议" not in usable_terms
+    assert "抽象鬼畜视频BGM转场" not in usable_terms
+
+    # 4. Usage filter & 1-click toggle via PATCH /api/memes/{id}
+    news_only = client.get("/api/memes?usage_type=news_event", headers=headers).json()
+    assert any(x["term"] == "某明星官宣离婚引发网友热议" for x in news_only["items"])
+
+    toggled_on = client.patch(
+        f"/api/memes/{m_niche['id']}", headers=headers, json={"novel_usable": True}
+    ).json()["item"]
+    assert toggled_on["novel_usable"] is True
+    assert toggled_on["usage_type"] == "expression"
+
+    # 5. Reclassify endpoint re-labels legacy/drifted entries back by rule
+    recls = client.post("/api/memes/reclassify?mode=rule", headers=headers)
+    assert recls.status_code == 200
+    body = recls.json()
+    assert body["ok"] is True
+    assert body["updated"] >= 1
+    refreshed = client.get(f"/api/memes/{m_niche['id']}", headers=headers).json()
+    assert refreshed["usage_type"] == "niche_media"
+    assert refreshed["novel_usable"] is False
+
+    # 6. Stats expose novel_usable & news_event_memes
+    st = client.get("/api/stats", headers=headers).json()
+    assert st["novel_usable"] >= 1
+    assert st["news_event_memes"] >= 1
+
+
+
 
 
 
