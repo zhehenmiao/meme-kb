@@ -280,6 +280,7 @@ class MemeCreateReq(BaseModel):
     genre_tags: List[str] = Field(default_factory=lambda: ["全题材通用"])
     meaning: str = ""
     example_dialogue: str = ""
+    study_note: str = ""
     source_type: str = "classic"
     source_platform: str = "manual"
     usage_type: Optional[str] = None
@@ -296,6 +297,7 @@ class MemeUpdateReq(BaseModel):
     genre_tags: Optional[List[str]] = None
     meaning: Optional[str] = None
     example_dialogue: Optional[str] = None
+    study_note: Optional[str] = None
     source_type: Optional[str] = None
     source_platform: Optional[str] = None
     usage_type: Optional[str] = None
@@ -305,6 +307,10 @@ class MemeUpdateReq(BaseModel):
     heat_score: Optional[int] = Field(default=None, ge=0, le=100)
     is_pinned: Optional[bool] = None
     is_blocked: Optional[bool] = None
+
+
+class MemeStudyNoteReq(BaseModel):
+    study_note: str = Field(default="", max_length=2000)
 
 
 class AiFillReq(BaseModel):
@@ -1224,6 +1230,20 @@ def patch_meme(meme_id: int, req: MemeUpdateReq):
         meme_id,
         req.model_dump(exclude_unset=True),
         lock_on_usage_change=True,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="未找到该热梗")
+    return {"ok": True, "item": updated}
+
+
+@app.patch("/api/memes/{meme_id}/study-note", dependencies=[Depends(verify_read_auth)])
+@app.patch("/api/agent/memes/{meme_id}/study-note", dependencies=[Depends(verify_read_auth)])
+def patch_meme_study_note(meme_id: int, req: MemeStudyNoteReq):
+    """Lightweight study_note writeback endpoint for Writing Agents & Admin UI (clear to empty to re-learn)."""
+    updated = update_meme_by_id(
+        meme_id,
+        {"study_note": req.study_note},
+        lock_on_usage_change=False,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="未找到该热梗")

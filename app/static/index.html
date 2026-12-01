@@ -664,6 +664,13 @@
         <label>网感用法 / 示范例句</label>
         <textarea id="editDialogue" rows="3" placeholder="写一句有活人感、可直接放进帖子的示范例句"></textarea>
       </div>
+      <div class="form-group">
+        <label style="display:flex;justify-content:space-between;align-items:center">
+          <span>📚 吃透笔记（study_note · 供写稿 Agent 跨会话复用，清空后下次自动重新联网学习）</span>
+          <button type="button" class="btn-sm" style="padding:2px 8px;font-size:11px" onclick="document.getElementById('editStudyNote').value=''">🧹 清空重学</button>
+        </label>
+        <textarea id="editStudyNote" rows="4" placeholder="真实含义：...&#10;最佳触发场景：...&#10;避坑禁忌：...&#10;网文示范句：..."></textarea>
+      </div>
       <div class="filter-row">
         <div class="form-group" style="flex:1">
           <label>来源类型</label>
@@ -1970,6 +1977,14 @@
               <span>网感示范例句</span>
               ${escapeHtml(m.example_dialogue)}
             </div>` : ''}
+          ${m.study_note ? `
+            <div class="card-dialogue" style="background:#F0FDF4;border-color:#BBF7D0;color:#14532D;white-space:pre-wrap">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">
+                <span style="color:#15803D;font-weight:800">📚 已吃透笔记（写稿复用）</span>
+                <button class="btn-sm" style="padding:1px 6px;font-size:10.5px" onclick="clearStudyNote(${m.id})" title="清空后下次写稿 Agent 会自动重新联网学习">🔄 清空重学</button>
+              </div>
+              ${escapeHtml(m.study_note)}
+            </div>` : ''}
           <div class="card-foot">
             <div class="card-meta">来源: ${escapeHtml(m.source_platform)} · ${escapeHtml((m.updated_at || '').slice(0, 10))}</div>
             <div class="card-ops">
@@ -2051,6 +2066,14 @@
       } catch (e) { showToast(e.message); }
     }
 
+    async function clearStudyNote(id) {
+      try {
+        const res = await api(`/api/memes/${id}/study-note`, { method: 'PATCH', body: JSON.stringify({ study_note: '' }) });
+        if (res.item) patchCardInPlace(res.item);
+        showToast('🧹 已清空吃透笔记（下次写稿 Agent 将自动重新联网学习）');
+      } catch (e) { showToast(e.message); }
+    }
+
     async function reclassifyMemes(mode = 'rule') {
       const isAi = mode === 'ai';
       const btn = document.getElementById(isAi ? 'reclassifyAiBtn' : 'reclassifyBtn');
@@ -2106,6 +2129,7 @@
       document.getElementById('editTerm').value = m ? m.term : '';
       document.getElementById('editMeaning').value = m ? m.meaning : '';
       document.getElementById('editDialogue').value = m ? m.example_dialogue : '';
+      if (document.getElementById('editStudyNote')) document.getElementById('editStudyNote').value = m ? (m.study_note || '') : '';
       document.getElementById('editSourceType').value = m ? m.source_type : 'classic';
       document.getElementById('editUsageType').value = m ? (m.usage_type || 'expression') : 'expression';
       document.getElementById('editHeat').value = m ? m.heat_score : 85;
@@ -2141,6 +2165,7 @@
         genre_tags: getCheckedValues('editGenreTags'),
         meaning: document.getElementById('editMeaning').value.trim(),
         example_dialogue: document.getElementById('editDialogue').value.trim(),
+        study_note: document.getElementById('editStudyNote') ? document.getElementById('editStudyNote').value.trim() : '',
         source_type: document.getElementById('editSourceType').value,
         usage_type: usageType,
         novel_usable: usageType === 'expression',

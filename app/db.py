@@ -58,6 +58,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 genre_tags TEXT NOT NULL DEFAULT '["全题材通用"]',
                 meaning TEXT NOT NULL DEFAULT '',
                 example_dialogue TEXT NOT NULL DEFAULT '',
+                study_note TEXT NOT NULL DEFAULT '',
                 source_type TEXT NOT NULL DEFAULT 'classic',
                 source_platform TEXT NOT NULL DEFAULT 'manual',
                 usage_type TEXT NOT NULL DEFAULT 'expression',
@@ -204,6 +205,8 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("ALTER TABLE memes ADD COLUMN usage_locked INTEGER NOT NULL DEFAULT 0")
         if "origin_year" not in meme_cols:
             conn.execute("ALTER TABLE memes ADD COLUMN origin_year INTEGER NOT NULL DEFAULT 0")
+        if "study_note" not in meme_cols:
+            conn.execute("ALTER TABLE memes ADD COLUMN study_note TEXT NOT NULL DEFAULT ''")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_novel_usable ON memes(novel_usable, usage_type)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_origin_year ON memes(origin_year DESC, heat_score DESC)")
         strict_v2 = conn.execute(
@@ -336,6 +339,7 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     d["novel_usable"] = bool(d.get("novel_usable", 1))
     d["usage_locked"] = bool(d.get("usage_locked", 0))
     d["origin_year"] = int(d.get("origin_year") or 0)
+    d["study_note"] = str(d.get("study_note") or "")
     return d
 
 
@@ -438,11 +442,11 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
         cur = conn.execute(
             """
             INSERT INTO memes (
-                term, scene_tags, genre_tags, meaning, example_dialogue,
+                term, scene_tags, genre_tags, meaning, example_dialogue, study_note,
                 source_type, source_platform, usage_type, novel_usable, usage_locked,
                 origin_year, heat_score, is_pinned, is_blocked,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 term,
@@ -450,6 +454,7 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                 genre_tags,
                 meaning,
                 example_dialogue,
+                str(data.get("study_note") or "").strip()[:2000],
                 source_type,
                 source_platform,
                 usage_type,
@@ -479,6 +484,7 @@ def update_meme_by_id(
         "genre_tags",
         "meaning",
         "example_dialogue",
+        "study_note",
         "source_type",
         "source_platform",
         "usage_type",
@@ -515,6 +521,8 @@ def update_meme_by_id(
             v = 1 if v else 0
         elif k == "term":
             v = str(v).strip()
+        elif k == "study_note":
+            v = str(v).strip()[:2000]
         sets.append(f"{k} = ?")
         vals.append(v)
 

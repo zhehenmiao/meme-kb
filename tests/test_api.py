@@ -1008,6 +1008,24 @@ def test_usage_taxonomy_novel_usable_filter_and_reclassify(client: TestClient):
     terms_order = [x["term"] for x in ranked]
     assert terms_order.index("最新测试新梗") < terms_order.index("远古测试老梗")
 
+    # 9. Verify study_note writeback & clear-to-relearn via /study-note endpoint
+    note_txt = "真实含义：形容离谱操作\n最佳触发场景：反差吐槽\n避坑禁忌：古风土著慎用\n网文示范句：这波操作直接把全场CPU干烧了。"
+    sn_res = client.patch(
+        f"/api/memes/{new_m['id']}/study-note",
+        headers=headers,
+        json={"study_note": note_txt},
+    )
+    assert sn_res.status_code == 200
+    assert sn_res.json()["item"]["study_note"] == note_txt
+
+    sn_clear = client.patch(
+        f"/api/agent/memes/{new_m['id']}/study-note",
+        headers=headers,
+        json={"study_note": ""},
+    )
+    assert sn_clear.status_code == 200
+    assert sn_clear.json()["item"]["study_note"] == ""
+
 
 
 
