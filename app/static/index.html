@@ -692,6 +692,19 @@
           <input type="number" id="editHeat" min="0" max="100" value="85" />
         </div>
       </div>
+      <div class="filter-row">
+        <div class="form-group" style="flex:1">
+          <label>尺度/语境分级（决定网文排序）</label>
+          <select id="editToneFlag">
+            <option value="clean">✅ 常规通用 (clean)</option>
+            <option value="caution">⚠️ 偏低俗/强抽象慎用 (caution)</option>
+          </select>
+        </div>
+        <div class="form-group" style="flex:1.6">
+          <label>活学活用正则匹配（可选，如 <code>[\u4e00-\u9fa5]建国</code>）</label>
+          <input type="text" id="editMatchPattern" maxlength="200" placeholder="留空按字面匹配；变形句式梗可填正则避免误报未命中" />
+        </div>
+      </div>
       <div class="modal-footer">
         <button onclick="closeModal('editModal')">取消</button>
         <button class="btn-primary" onclick="saveMeme()">保存</button>
@@ -2130,6 +2143,8 @@
       document.getElementById('editMeaning').value = m ? m.meaning : '';
       document.getElementById('editDialogue').value = m ? m.example_dialogue : '';
       if (document.getElementById('editStudyNote')) document.getElementById('editStudyNote').value = m ? (m.study_note || '') : '';
+      if (document.getElementById('editToneFlag')) document.getElementById('editToneFlag').value = m ? (m.tone_flag || 'clean') : 'clean';
+      if (document.getElementById('editMatchPattern')) document.getElementById('editMatchPattern').value = m ? (m.match_pattern || '') : '';
       document.getElementById('editSourceType').value = m ? m.source_type : 'classic';
       document.getElementById('editUsageType').value = m ? (m.usage_type || 'expression') : 'expression';
       document.getElementById('editHeat').value = m ? m.heat_score : 85;
@@ -2166,6 +2181,8 @@
         meaning: document.getElementById('editMeaning').value.trim(),
         example_dialogue: document.getElementById('editDialogue').value.trim(),
         study_note: document.getElementById('editStudyNote') ? document.getElementById('editStudyNote').value.trim() : '',
+        tone_flag: document.getElementById('editToneFlag') ? document.getElementById('editToneFlag').value : 'clean',
+        match_pattern: document.getElementById('editMatchPattern') ? document.getElementById('editMatchPattern').value.trim() : '',
         source_type: document.getElementById('editSourceType').value,
         usage_type: usageType,
         novel_usable: usageType === 'expression',

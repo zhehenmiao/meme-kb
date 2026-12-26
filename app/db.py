@@ -59,6 +59,8 @@ def init_db(db_path: Optional[str] = None) -> None:
                 meaning TEXT NOT NULL DEFAULT '',
                 example_dialogue TEXT NOT NULL DEFAULT '',
                 study_note TEXT NOT NULL DEFAULT '',
+                tone_flag TEXT NOT NULL DEFAULT 'clean',
+                match_pattern TEXT NOT NULL DEFAULT '',
                 source_type TEXT NOT NULL DEFAULT 'classic',
                 source_platform TEXT NOT NULL DEFAULT 'manual',
                 usage_type TEXT NOT NULL DEFAULT 'expression',
@@ -207,6 +209,10 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("ALTER TABLE memes ADD COLUMN origin_year INTEGER NOT NULL DEFAULT 0")
         if "study_note" not in meme_cols:
             conn.execute("ALTER TABLE memes ADD COLUMN study_note TEXT NOT NULL DEFAULT ''")
+        if "tone_flag" not in meme_cols:
+            conn.execute("ALTER TABLE memes ADD COLUMN tone_flag TEXT NOT NULL DEFAULT 'clean'")
+        if "match_pattern" not in meme_cols:
+            conn.execute("ALTER TABLE memes ADD COLUMN match_pattern TEXT NOT NULL DEFAULT ''")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_novel_usable ON memes(novel_usable, usage_type)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memes_origin_year ON memes(origin_year DESC, heat_score DESC)")
         strict_v2 = conn.execute(
@@ -340,6 +346,9 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     d["usage_locked"] = bool(d.get("usage_locked", 0))
     d["origin_year"] = int(d.get("origin_year") or 0)
     d["study_note"] = str(d.get("study_note") or "")
+    tf = str(d.get("tone_flag") or "clean").strip().lower()
+    d["tone_flag"] = "caution" if tf == "caution" else "clean"
+    d["match_pattern"] = str(d.get("match_pattern") or "")
     return d
 
 
@@ -439,14 +448,17 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
             row = conn.execute("SELECT * FROM memes WHERE id = ?", (existing["id"],)).fetchone()
             return _row_to_dict(row), False
 
+        tone_flag_val = "caution" if str(data.get("tone_flag") or "clean").strip().lower() == "caution" else "clean"
+        match_pattern_val = str(data.get("match_pattern") or "").strip()[:200]
         cur = conn.execute(
             """
             INSERT INTO memes (
                 term, scene_tags, genre_tags, meaning, example_dialogue, study_note,
+                tone_flag, match_pattern,
                 source_type, source_platform, usage_type, novel_usable, usage_locked,
                 origin_year, heat_score, is_pinned, is_blocked,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 term,
@@ -455,6 +467,8 @@ def upsert_meme(data: Dict[str, Any], db_path: Optional[str] = None) -> Tuple[Di
                 meaning,
                 example_dialogue,
                 str(data.get("study_note") or "").strip()[:2000],
+                tone_flag_val,
+                match_pattern_val,
                 source_type,
                 source_platform,
                 usage_type,
@@ -485,6 +499,8 @@ def update_meme_by_id(
         "meaning",
         "example_dialogue",
         "study_note",
+        "tone_flag",
+        "match_pattern",
         "source_type",
         "source_platform",
         "usage_type",
@@ -523,6 +539,10 @@ def update_meme_by_id(
             v = str(v).strip()
         elif k == "study_note":
             v = str(v).strip()[:2000]
+        elif k == "tone_flag":
+            v = "caution" if str(v).strip().lower() == "caution" else "clean"
+        elif k == "match_pattern":
+            v = str(v).strip()[:200]
         sets.append(f"{k} = ?")
         vals.append(v)
 

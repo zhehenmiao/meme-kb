@@ -1026,6 +1026,34 @@ def test_usage_taxonomy_novel_usable_filter_and_reclassify(client: TestClient):
     assert sn_clear.status_code == 200
     assert sn_clear.json()["item"]["study_note"] == ""
 
+    # 10. #20 Verify tone_flag & match_pattern persistence on create and patch
+    m_regex = client.post(
+        "/api/memes",
+        headers=headers,
+        json={
+            "term": "灭建国",
+            "scene_tags": ["吐槽无语"],
+            "genre_tags": ["全题材通用", "校园二次元"],
+            "meaning": "用姓氏+建国造名调侃",
+            "tone_flag": "clean",
+            "match_pattern": r"[\u4e00-\u9fa5]建国",
+            "is_pinned": True,
+        },
+    )
+    assert m_regex.status_code == 200
+    mr = m_regex.json()["item"]
+    assert mr["tone_flag"] == "clean"
+    assert mr["match_pattern"] == r"[\u4e00-\u9fa5]建国"
+
+    m_caut = client.patch(
+        f"/api/memes/{mr['id']}",
+        headers=headers,
+        json={"tone_flag": "caution", "match_pattern": ""},
+    )
+    assert m_caut.status_code == 200
+    assert m_caut.json()["item"]["tone_flag"] == "caution"
+    assert m_caut.json()["item"]["match_pattern"] == ""
+
 
 
 

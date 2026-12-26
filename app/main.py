@@ -281,6 +281,8 @@ class MemeCreateReq(BaseModel):
     meaning: str = ""
     example_dialogue: str = ""
     study_note: str = ""
+    tone_flag: str = "clean"  # "clean" | "caution"
+    match_pattern: str = ""
     source_type: str = "classic"
     source_platform: str = "manual"
     usage_type: Optional[str] = None
@@ -298,6 +300,8 @@ class MemeUpdateReq(BaseModel):
     meaning: Optional[str] = None
     example_dialogue: Optional[str] = None
     study_note: Optional[str] = None
+    tone_flag: Optional[str] = None
+    match_pattern: Optional[str] = None
     source_type: Optional[str] = None
     source_platform: Optional[str] = None
     usage_type: Optional[str] = None
